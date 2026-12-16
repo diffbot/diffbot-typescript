@@ -4,6 +4,15 @@ All notable changes to `@diffbot/typescript` are documented here. The format fol
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: a minor bump may break).
 
+## [Unreleased]
+
+### Fixed
+
+- **`ask()` / `askJson()` no longer abort slow LLM streams after 30s.** The transport
+  timeout also covers reading the streamed body, so long RAG answers failed with
+  `TimeoutError`. Streams now get at least 120s (or the client timeout, if larger),
+  and both functions accept a per-call `timeout` option.
+
 ## [0.6.0] - 2026-11-17
 
 First release since 0.3.0. It rolls up three development lines that were never
