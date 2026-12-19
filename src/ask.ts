@@ -14,6 +14,13 @@ export interface ChatMessage {
 
 const MODEL = "diffbot-small-xl";
 
+/**
+ * Minimum transport timeout (ms) for an `ask` stream. The fetch signal also bounds
+ * reading the streamed body, and the RAG loop can run well past the 30s client
+ * default before it finishes answering.
+ */
+export const ASK_TIMEOUT = 120_000;
+
 /** `response_format` types accepted by the Diffbot LLM endpoint. */
 export const RESPONSE_FORMAT_TYPES = ["text", "json_object", "json_schema"] as const;
 export type ResponseFormatType = (typeof RESPONSE_FORMAT_TYPES)[number];
@@ -29,6 +36,11 @@ export interface AskOptions {
    * Prefer a schema: `json_object` applies no server-side grammar.
    */
   responseFormat?: ResponseFormat;
+  /**
+   * Transport timeout (ms) for the whole stream, including reading the body. Defaults
+   * to the larger of the client timeout and `ASK_TIMEOUT` (120s).
+   */
+  timeout?: number;
 }
 
 /**
@@ -195,7 +207,8 @@ export async function* ask(
   const payload: ChatCompletionRequest = { model: MODEL, messages, stream: true };
   if (options.responseFormat !== undefined) payload.response_format = options.responseFormat;
 
-  const response = await client.http.post(client.llmUrl, { headers, json: payload });
+  const timeout = options.timeout ?? Math.max(client.http.defaultTimeout, ASK_TIMEOUT);
+  const response = await client.http.post(client.llmUrl, { headers, json: payload, timeout });
   await ensureOk(response);
 
   if (response.body) {
@@ -236,7 +249,7 @@ export async function askJson<T = unknown>(
 ): Promise<T> {
   const responseFormat = resolveFormat(schema, options.responseFormat);
   let text = "";
-  for await (const chunk of ask(client, messages, { responseFormat })) text += chunk;
+  for await (const chunk of ask(client, messages, { responseFormat, timeout: options.timeout })) text += chunk;
   const parsed = checkToolCallLeak(extractJson(text));
   return options.parse ? options.parse(parsed) : unsafeCast<T>(parsed);
 }

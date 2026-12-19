@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANY_OBJECT_SCHEMA, DiffbotClient, ask, askJson, extractJson, jsonSchemaFormat } from "../src/index.js";
 import { createMockFetch, jsonResponse, sseResponse } from "./helpers/mock-fetch.js";
 
@@ -34,6 +34,36 @@ describe("ask", () => {
     const parsed = JSON.parse(body);
     expect(parsed.stream).toBe(true);
     expect(parsed.messages).toEqual([{ role: "user", content: "hello" }]);
+  });
+
+  describe("stream timeout", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    function run(clientTimeout: number | undefined, timeout?: number) {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      const db = new DiffbotClient({
+        token: "test-token",
+        timeout: clientTimeout,
+        fetch: createMockFetch(() => sseResponse(`${CHUNK("Hi")}\n`)),
+      });
+      return collect(ask(db, [{ role: "user", content: "x" }], { timeout })).then(() =>
+        spy.mock.calls.map((c) => c[0]),
+      );
+    }
+
+    it("raises the 30s client default to 120s for slow LLM streams", async () => {
+      expect(await run(undefined)).toEqual([120_000]);
+    });
+
+    it("keeps a larger client timeout", async () => {
+      expect(await run(300_000)).toEqual([300_000]);
+    });
+
+    it("honours a per-call timeout", async () => {
+      expect(await run(undefined, 5_000)).toEqual([5_000]);
+    });
   });
 
   it("skips malformed and contentless chunks", async () => {
