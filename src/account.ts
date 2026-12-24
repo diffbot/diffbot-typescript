@@ -20,7 +20,7 @@ export async function account(client: DiffbotClient, options: AccountOptions = {
   const params: Record<string, string | number> = { token: client.token };
   if (options.days !== undefined) params.days = options.days;
   const response = await client.http.get(`${client.apiBase}/v4/account`, { params });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   return parseJsonText<AccountResponse>(await readText(response));
 }
 

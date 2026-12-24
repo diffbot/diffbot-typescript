@@ -1,6 +1,7 @@
 /** Exception hierarchy for the Diffbot SDK. */
 
 import { tryParseErrorBody } from "./decode.js";
+import { redactSecrets } from "./redact.js";
 
 export class DiffbotError extends Error {
   override name = "DiffbotError";
@@ -17,7 +18,8 @@ export class APIError extends DiffbotError {
   requestId: string | undefined;
   headers: Record<string, string> | undefined;
 
-  constructor(statusCode: number, body: string, headers?: Record<string, string>) {
+  constructor(statusCode: number, rawBody: string, headers?: Record<string, string>) {
+    const body = redactSecrets(rawBody);
     const { message: apiMessage, requestId } = tryParseErrorBody(body);
     const display = apiMessage ?? (body.length > 200 ? `${body.slice(0, 200)}...` : body);
     super(`Diffbot API error ${statusCode.toString()}: ${display}`);
@@ -75,8 +77,9 @@ export class ExtractionError extends DiffbotError {
   override name = "ExtractionError";
 
   constructor(errorCode: number, error: string) {
-    super(`Diffbot extraction error ${errorCode.toString()}: ${error}`);
+    const clean = redactSecrets(error);
+    super(`Diffbot extraction error ${errorCode.toString()}: ${clean}`);
     this.errorCode = errorCode;
-    this.error = error;
+    this.error = clean;
   }
 }

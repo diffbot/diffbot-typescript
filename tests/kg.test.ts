@@ -204,6 +204,32 @@ describe("dql named params", () => {
   });
 });
 
+describe("dql searchArchive", () => {
+  it("sends searchArchive=1 in the query string, not the body", async () => {
+    const db = makeClient((req) => {
+      expect(req.params.get("searchArchive")).toBe("1");
+      expect(bodyOf(req)).toEqual({ query: "q", size: 10 });
+      return jsonResponse({ data: [] });
+    });
+    await dql(db, "q", { searchArchive: true });
+    await dqlParallel(db, [{ query: "q", searchArchive: true }]);
+  });
+
+  it.each([false, undefined])("omits the param when %s", async (searchArchive) => {
+    const db = makeClient((req) => {
+      expect([...req.params.keys()]).toEqual(["token"]);
+      return jsonResponse({ data: [] });
+    });
+    await dql(db, "q", { searchArchive });
+  });
+
+  it("rejects searchArchive passed through extra", async () => {
+    const db = makeClient(() => jsonResponse({}));
+    const bad = { extra: { searchArchive: "1" } } as unknown as Parameters<typeof dql>[2];
+    await expect(dql(db, "q", bad)).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
 describe("dqlParallel", () => {
   it("returns empty array for no queries", async () => {
     const db = makeClient(() => jsonResponse({}));

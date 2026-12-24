@@ -61,6 +61,6 @@ export async function webSearch(
   }
 
   const response = await client.http.get(client.webSearchUrl, { headers, params });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   return parseJsonText<WebSearchResponse>(await readText(response));
 }

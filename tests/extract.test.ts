@@ -189,3 +189,56 @@ describe("extract options", () => {
     });
   });
 });
+
+describe("extract URL validation", () => {
+  function spyClient() {
+    const sent: string[] = [];
+    const db = makeClient((req) => {
+      sent.push(req.params.get("url") ?? "");
+      expect(req.params.has("allowUnsafeUrl")).toBe(false);
+      return jsonResponse({ objects: [] });
+    });
+    return { db, sent };
+  }
+
+  it.each([
+    "http://169.254.169.254/",
+    "localhost:3000",
+    "127.1",
+    "ftp://example.com/file",
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "mailto:a@example.com",
+    "https://user:pass@example.com",
+  ])("rejects %s by default without sending a request", async (url) => {
+    const { db, sent } = spyClient();
+    await expect(extract(db, url)).rejects.toBeInstanceOf(ValidationError);
+    await expect(extract(db, url, "article", "json", { allowUnsafeUrl: false })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("can be opted out of per call, without sending the flag", async () => {
+    const { db, sent } = spyClient();
+    await extract(db, "http://localhost:3000", "analyze", "json", { allowUnsafeUrl: true });
+    expect(sent).toEqual(["http://localhost:3000"]);
+  });
+
+  it("adds a scheme to bare hosts that merely start with 'http' and keeps an upper-case one", async () => {
+    const { db, sent } = spyClient();
+    await extract(db, "httpbin.org/get");
+    await extract(db, "HTTPS://example.com");
+    expect(sent).toEqual(["https://httpbin.org/get", "HTTPS://example.com"]);
+  });
+
+  it("does not let extra or untyped options replace the validated URL", async () => {
+    const { db, sent } = spyClient();
+    const viaExtra = { extra: { url: "http://127.0.0.1" } } as unknown as object;
+    const viaOption = { url: "http://127.0.0.1" } as unknown as object;
+    for (const options of [viaExtra, viaOption]) {
+      await expect(extract(db, "example.com", "analyze", "json", options)).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(sent).toEqual([]);
+  });
+});

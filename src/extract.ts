@@ -1,8 +1,9 @@
 import type { DiffbotClient } from "./client.js";
 import { parseJsonText, readText, unsafeCast } from "./decode.js";
-import { ExtractionError } from "./errors.js";
+import { ExtractionError, ValidationError } from "./errors.js";
 import type { operations } from "./generated/extract.js";
 import { ensureOk } from "./http.js";
+import { redactSecrets } from "./redact.js";
 import type {
   AnalyzeObject,
   ArticleObject,
@@ -16,6 +17,7 @@ import type {
   VideoObject,
 } from "./types/undocumented.js";
 import type { ExtraParams } from "./types/extra.js";
+import { validatePublicUrl } from "./url.js";
 
 /** Default wire `timeout` (ms) when the caller does not set one. */
 const DEFAULT_EXTRACT_TIMEOUT = 30_000;
@@ -33,6 +35,12 @@ interface CommonOptions {
   timeout?: number;
   /** Proxy selection (wire `useProxy`). `proxy`/`proxyAuth` go through `extra` only. */
   useProxy?: string;
+  /**
+   * Skip the client-side `validatePublicUrl` check of the page URL, which by default
+   * rejects non-http(s), credentialed and non-public addresses. Not sent on the wire.
+   * Never set this for URLs from untrusted input.
+   */
+  allowUnsafeUrl?: boolean;
 }
 
 type WithExtra<O> = O & {
@@ -107,7 +115,14 @@ function buildParams(
   if (fmt === "markdown") {
     params.mode = "llm";
   }
-  const { extra, ...named } = unsafeCast<{ extra?: Record<string, string> } & Record<string, WireValue>>(options);
+  const { extra, allowUnsafeUrl, ...named } = unsafeCast<
+    { extra?: Record<string, string>; allowUnsafeUrl?: boolean } & Record<string, WireValue>
+  >(options);
+  // The types forbid this, but an untyped caller could otherwise replace the validated URL.
+  if ("url" in named || (extra && "url" in extra)) {
+    throw new ValidationError("extract(): url cannot be passed through options or extra");
+  }
+  if (allowUnsafeUrl !== true) validatePublicUrl(url);
   for (const [key, value] of Object.entries(named)) {
     if (value === undefined) continue;
     params[key] = Array.isArray(value) ? value.join(",") : typeof value === "boolean" ? String(value) : unsafeCast<string | number>(value);
@@ -116,15 +131,16 @@ function buildParams(
   return { params, wireTimeout: Number(params.timeout) };
 }
 
-function parseResponse<T extends ExtractResponse>(data: T): T {
+function parseResponse<T extends ExtractResponse>(data: T, token: string): T {
   if ("errorCode" in data) {
-    throw new ExtractionError(Number(data.errorCode), data.error ?? "");
+    throw new ExtractionError(Number(data.errorCode), redactSecrets(data.error ?? "", token));
   }
   return data;
 }
 
 function normalizeUrl(url: string): string {
-  return url.startsWith("http") ? url : `https://${url}`;
+  // Only a bare host gets a scheme: "ftp://x" must not turn into "https://ftp://x".
+  return /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`;
 }
 
 export async function extract(
@@ -212,6 +228,6 @@ export async function extract(
     // Never let the client abort before the server's own `timeout` can answer.
     timeout: Math.max(client.http.defaultTimeout, wireTimeout + TRANSPORT_TIMEOUT_HEADROOM),
   });
-  await ensureOk(response);
-  return parseResponse(parseJsonText<ExtractResponse>(await readText(response)));
+  await ensureOk(response, client.token);
+  return parseResponse(parseJsonText<ExtractResponse>(await readText(response)), client.token);
 }

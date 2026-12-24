@@ -15,7 +15,7 @@ export async function entities(client: DiffbotClient, text: string, lang = "auto
   const params = { token: client.token, fields: NLP_FIELDS };
   const payload = [{ lang, format: "plain text", content: text }];
   const response = await client.http.post(client.nlpUrl, { params, json: payload });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   const data = parseJsonText<EntitiesResponse | EntitiesResponse[]>(await readText(response));
   return Array.isArray(data) ? (data[0] ?? {}) : data;
 }
@@ -54,7 +54,7 @@ export async function nlp<const F extends NlpField>(
   if (options.documentType !== undefined) document.documentType = options.documentType;
   if (options.customSummary !== undefined) document.customSummary = options.customSummary;
   const response = await client.http.post(client.nlpUrl, { params, json: [document] });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   const data = parseJsonText<NlpResponse<F> | NlpResponse<F>[]>(await readText(response));
   // Every response field is optional, so `{}` is a valid (empty) result.
   return Array.isArray(data) ? (data[0] ?? unsafeCast<NlpResponse<F>>({})) : data;

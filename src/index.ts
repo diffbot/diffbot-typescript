@@ -76,6 +76,22 @@ export {
   ExtractionError,
 } from "./errors.js";
 export { VERSION } from "./constants.js";
+export {
+  ARCHIVE_THRESHOLD_DAYS,
+  buildNewsQuery,
+  buildOrganizationQuery,
+  buildPersonQuery,
+  needsArchive,
+  quote,
+  validateDate,
+  validateLanguage,
+  type DateRange,
+  type NewsQueryFilters,
+  type OrganizationQueryFilters,
+  type PersonQueryFilters,
+} from "./dql-builder.js";
+export { validatePublicUrl } from "./url.js";
+export { redactSecrets } from "./redact.js";
 export type { FetchFn, QueryParams, RetryPolicy } from "./http.js";
 export type { JsonObject } from "./json.js";
 

@@ -3,6 +3,7 @@ import { headersToRecord, parseJsonText, readText } from "./decode.js";
 import { APIError, JobError } from "./errors.js";
 import { ensureOk } from "./http.js";
 import type { JsonObject } from "./json.js";
+import { redactSecrets } from "./redact.js";
 import type { CrawlDataRecord, CrawlJob } from "./types/undocumented.js";
 
 interface CrawlListResponse extends JsonObject {
@@ -191,13 +192,17 @@ export async function* crawl(
   });
 
   const response = await client.http.get(client.crawlerUrl, { params });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   // Some create failures (e.g. a job name over 30 characters, errorCode 505) arrive as
   // HTTP 200 with `{ errorCode, error }` and create nothing; surface them here instead of
   // reporting JobCreated and then watching a job that does not exist.
   const createBody = await readText(response);
   if (createErrorCode(createBody) !== undefined) {
-    throw new APIError(response.status, createBody, headersToRecord(response.headers));
+    throw new APIError(
+      response.status,
+      redactSecrets(createBody, client.token),
+      headersToRecord(response.headers, client.token),
+    );
   }
 
   yield {
@@ -217,7 +222,7 @@ export async function* crawl(
     const statusResponse = await client.http.get(client.crawlerUrl, {
       params: { token: client.token, name: jobName },
     });
-    await ensureOk(statusResponse);
+    await ensureOk(statusResponse, client.token);
     const jobs = parseJsonText<CrawlListResponse>(await readText(statusResponse)).jobs;
     const job = jobs?.[0];
     if (!job) break;
@@ -235,7 +240,7 @@ export async function* crawl(
     if (statusCode !== 0 && statusCode !== 7) {
       const message = jobStatus.message ?? "";
       if (/fail|error/i.test(message)) {
-        throw new JobError(jobName, `Crawler job failed: ${message}`);
+        throw new JobError(jobName, redactSecrets(`Crawler job failed: ${message}`, client.token));
       }
       break;
     }
@@ -248,7 +253,7 @@ export async function crawlListJobs(client: DiffbotClient): Promise<CrawlJob[]> 
   const response = await client.http.get(client.crawlerUrl, {
     params: { token: client.token },
   });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   return parseJsonText<CrawlListResponse>(await readText(response)).jobs ?? [];
 }
 
@@ -288,13 +293,14 @@ export async function crawlDownload(
   if (options.type !== undefined) params.type = options.type;
   if (options.num !== undefined) params.num = options.num;
   const response = await client.http.get(`${client.crawlerUrl}/data`, { params, redirect: "follow" });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   const body = await readText(response);
   if (options.format === "csv" || options.type === "urls") return body;
   if (!body.trim()) return [];
   const data = parseJsonText<CrawlDataRecord[] | { errorCode?: number; error?: string }>(body);
   if (!Array.isArray(data)) {
-    throw new JobError(jobName, `Crawl data download failed: ${data.error ?? "unexpected response"}`);
+    const message = `Crawl data download failed: ${data.error ?? "unexpected response"}`;
+    throw new JobError(jobName, redactSecrets(message, client.token));
   }
   return data;
 }
@@ -304,7 +310,7 @@ export async function crawlGetJob(client: DiffbotClient, jobName: string): Promi
   const response = await client.http.get(client.crawlerUrl, {
     params: { token: client.token, name: jobName },
   });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   const jobs = parseJsonText<CrawlListResponse>(await readText(response)).jobs;
   return jobs?.[0];
 }
@@ -316,5 +322,5 @@ export async function crawlDeleteJob(client: DiffbotClient, jobName: string): Pr
     params: { token: client.token, name: jobName, delete: 1 },
     retryable: false,
   });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
 }

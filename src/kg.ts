@@ -23,6 +23,7 @@ const DQL_NAMED_PARAMS = [
   "nonCanonicalFacts",
   "noDedupArticles",
   "cluster",
+  "searchArchive",
 ] as const;
 
 type DqlNamedParam = (typeof DQL_NAMED_PARAMS)[number];
@@ -50,6 +51,8 @@ export interface DqlOptions {
   nonCanonicalFacts?: boolean;
   noDedupArticles?: boolean;
   cluster?: string;
+  /** Search the full article archive, not just recent articles (`searchArchive=1` query param). See `needsArchive`. */
+  searchArchive?: boolean;
   /** Free-form body fields for anything not named above (e.g. `report`, `view`). A named key here throws `ValidationError`. */
   extra?: ExtraParams<DqlNamedParam>;
   raw?: boolean;
@@ -65,7 +68,7 @@ type DqlResultFor<O extends DqlOptions> = O extends { format: "jsonl" }
         ? string
         : DqlResponse;
 
-/** JSON body for `POST /kg/v3/dql` (`DqlPostRequest`). The token stays in the query string. */
+/** JSON body for `POST /kg/v3/dql` (`DqlPostRequest`). The token and `searchArchive` stay in the query string. */
 function buildDqlBody(query: string, options: DqlOptions): Record<string, unknown> {
   if (options.extra) {
     const named: readonly string[] = DQL_NAMED_PARAMS;
@@ -113,10 +116,10 @@ export async function dql(
   options: DqlOptions = {},
 ): Promise<DqlResponse | string | Uint8Array | AsyncGenerator<DqlEntity>> {
   const response = await client.http.post(client.dqlUrl, {
-    params: { token: client.token },
+    params: { token: client.token, searchArchive: options.searchArchive ? 1 : undefined },
     json: buildDqlBody(query, options),
   });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   switch (resolveDqlKind(options.format, options.raw)) {
     case "ndjson":
       return readNdjson<DqlEntity>(response);
@@ -164,7 +167,7 @@ export async function dqlParallel(
 /** Fetch the raw ontology JSON text. For a parsed, cached `Ontology`, see `OntologyStore`. */
 export async function dqlFetchOntologyText(client: DiffbotClient): Promise<string> {
   const response = await client.http.get(client.ontologyUrl);
-  await ensureOk(response);
+  await ensureOk(response, client.token);
   return readText(response);
 }
 
