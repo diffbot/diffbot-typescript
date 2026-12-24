@@ -1,6 +1,7 @@
 import type { DiffbotClient } from "./client.js";
 import { dqlFetchOntologyText } from "./kg.js";
 import { Ontology } from "./ontology.js";
+import { checkNumber } from "./validate.js";
 
 export interface OntologyStoreOptions {
   /**
@@ -25,6 +26,7 @@ export class OntologyStore {
   private inFlight: Promise<Ontology> | null = null;
 
   constructor(client: DiffbotClient, options: OntologyStoreOptions = {}) {
+    checkNumber("ttlSeconds", options.ttlSeconds, { min: 0 });
     this.client = client;
     this.ttlSeconds = options.ttlSeconds ?? 86_400;
   }
@@ -129,6 +131,8 @@ export class KVOntologyStore extends OntologyStore {
 
   constructor(client: DiffbotClient, kv: KVLike, options: KVOntologyStoreOptions = {}) {
     super(client, options);
+    checkNumber("staleAfterSeconds", options.staleAfterSeconds, { min: 0 });
+    checkNumber("lockTtlSeconds", options.lockTtlSeconds, { min: 60 });
     this.kv = kv;
     this.key = options.key ?? "diffbot:ontology:v1";
     this.refreshedAtKey = `${this.key}:refreshed_at`;

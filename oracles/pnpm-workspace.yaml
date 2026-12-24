@@ -1,0 +1,4 @@
+# Makes this suite its own pnpm workspace root, with its own pnpm-lock.yaml, so its
+# Node 20+ / Vitest 4 dependencies never reach the root install (same as fixtures/worker).
+allowBuilds:
+  esbuild: true

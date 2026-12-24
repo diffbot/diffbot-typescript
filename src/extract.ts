@@ -1,9 +1,10 @@
 import type { DiffbotClient } from "./client.js";
-import { parseJsonText, readText, unsafeCast } from "./decode.js";
+import { emptyRecord, isJsonObject, unsafeCast } from "./decode.js";
 import { ExtractionError, ValidationError } from "./errors.js";
 import type { operations } from "./generated/extract.js";
-import { ensureOk } from "./http.js";
+import { ensureOk, type CallOptions } from "./http.js";
 import { redactSecrets } from "./redact.js";
+import { invalidResponse, parseBody, readText, reportsError } from "./response.js";
 import type {
   AnalyzeObject,
   ArticleObject,
@@ -17,7 +18,8 @@ import type {
   VideoObject,
 } from "./types/undocumented.js";
 import type { ExtraParams } from "./types/extra.js";
-import { validatePublicUrl } from "./url.js";
+import { normalizePageUrl } from "./url.js";
+import { checkNumber, MAX_TIMER_MS } from "./validate.js";
 
 /** Default wire `timeout` (ms) when the caller does not set one. */
 const DEFAULT_EXTRACT_TIMEOUT = 30_000;
@@ -30,22 +32,16 @@ type ApiName = NonNullable<Query<"extract-analyze">["mode"]>;
 type NaturalLanguageField = NonNullable<Query<"article">["naturalLanguage"]>;
 
 /** Options every Extract API accepts. Names are the wire names. */
-interface CommonOptions {
-  /** Server-side extraction timeout in ms (wire `timeout`). Default 30000. The transport timeout is raised to at least this + 10s. */
+interface CommonOptions extends CallOptions {
+  /** Server-side extraction timeout in ms (wire `timeout`), a whole number of at least 1. Default 30000. The transport timeout is raised to at least this + 10s. */
   timeout?: number;
   /** Proxy selection (wire `useProxy`). `proxy`/`proxyAuth` go through `extra` only. */
   useProxy?: string;
-  /**
-   * Skip the client-side `validatePublicUrl` check of the page URL, which by default
-   * rejects non-http(s), credentialed and non-public addresses. Not sent on the wire.
-   * Never set this for URLs from untrusted input.
-   */
-  allowUnsafeUrl?: boolean;
 }
 
 type WithExtra<O> = O & {
   /** Wire query parameters not exposed as named options (e.g. `proxy`, `proxyAuth`). Named keys are rejected. */
-  extra?: ExtraParams<"token" | "url" | (keyof O & string)>;
+  extra?: ExtraParams<"token" | "url" | Exclude<keyof O & string, "signal">>;
 };
 
 export type AnalyzeExtractOptions = WithExtra<
@@ -62,7 +58,9 @@ export type ArticleExtractOptions = WithExtra<
     fields?: readonly FieldOf<"article">[];
     paging?: boolean;
     maxTags?: number;
+    /** 0 to 1. */
     tagConfidence?: number;
+    /** 0 to 1. */
     categoryConfidence?: number;
     discussion?: boolean;
     naturalLanguage?: NaturalLanguageField | readonly NaturalLanguageField[];
@@ -101,46 +99,112 @@ type CustomApiName<A extends string> = A extends BuiltInApi ? never : A;
 
 type WireValue = string | number | boolean | readonly string[] | undefined;
 
+/** Wire options per API, matching the option types above. A Custom API has only the common ones. */
+const COMMON_PARAMS: readonly string[] = ["timeout", "useProxy", "fields"];
+const API_PARAMS = new Map<string, readonly string[]>(
+  Object.entries({
+    analyze: ["mode", "fallback", "discussion"],
+    article: [
+      "paging",
+      "maxTags",
+      "tagConfidence",
+      "categoryConfidence",
+      "discussion",
+      "naturalLanguage",
+      "summaryNumSentences",
+    ],
+    product: ["discussion"],
+    discussion: ["paging", "maxPages"],
+  } satisfies Partial<Record<BuiltInApi, readonly string[]>>),
+);
+
+/** Set by the SDK itself, or by an option of its own elsewhere; never a wire option of `extract()`. */
+const RESERVED_OPTIONS: Readonly<Record<string, string>> = {
+  token: "set the token on DiffbotClient",
+  url: "pass the page URL as an argument",
+  allowUnsafeUrl: "set allowNonPublicUrls on DiffbotClient",
+};
+
+/** Other endpoints under the same path. They would run with the caller's token. */
+const NOT_EXTRACT_APIS: readonly string[] = ["crawl", "bulk", "custom", "account", "search"];
+
+/** One path segment, so a name cannot reach another endpoint or add query parameters. */
+function checkApiName(api: string): void {
+  // `typeof` defends against a plain-JS caller: an array of names would pass the pattern.
+  if (typeof api !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(api)) {
+    throw new ValidationError("extract(): api must be 1-100 letters, digits, hyphens or underscores");
+  }
+  if (NOT_EXTRACT_APIS.includes(api.toLowerCase())) {
+    throw new ValidationError(`extract(): ${api} is not an Extract API`);
+  }
+}
+
+function checkNumbers(options: Record<string, unknown>): void {
+  checkNumber("timeout", options.timeout, {
+    min: 1,
+    max: MAX_TIMER_MS - TRANSPORT_TIMEOUT_HEADROOM,
+    integer: true,
+  });
+  checkNumber("maxTags", options.maxTags, { min: 0, integer: true });
+  checkNumber("tagConfidence", options.tagConfidence, { min: 0, max: 1 });
+  checkNumber("categoryConfidence", options.categoryConfidence, { min: 0, max: 1 });
+  checkNumber("summaryNumSentences", options.summaryNumSentences, { min: 1, integer: true });
+  // Also accepts a string such as "all".
+  if (typeof options.maxPages !== "string") checkNumber("maxPages", options.maxPages, { min: 1, integer: true });
+}
+
 function buildParams(
   client: DiffbotClient,
   url: string,
+  api: string,
   fmt: string,
   options: object,
 ): { params: Record<string, string | number>; wireTimeout: number } {
-  const params: Record<string, string | number> = {
-    token: client.token,
-    url,
-    timeout: DEFAULT_EXTRACT_TIMEOUT,
-  };
+  // The types forbid what is rejected below, but plain-JS and agent callers bypass them.
+  const { extra, signal: _signal, ...named } = unsafeCast<
+    { extra?: Record<string, string>; signal?: AbortSignal } & Record<string, WireValue>
+  >(options);
+  for (const [key, hint] of Object.entries(RESERVED_OPTIONS)) {
+    if (Object.hasOwn(named, key) || (extra && Object.hasOwn(extra, key))) {
+      throw new ValidationError(`extract(): ${key} cannot be passed through options or extra; ${hint}`);
+    }
+  }
+  checkNumbers(named);
+
+  const params = emptyRecord<string | number>();
+  params.token = client.token;
+  params.url = normalizePageUrl(url, client.allowNonPublicUrls);
+  params.timeout = DEFAULT_EXTRACT_TIMEOUT;
   if (fmt === "markdown") {
     params.mode = "llm";
   }
-  const { extra, allowUnsafeUrl, ...named } = unsafeCast<
-    { extra?: Record<string, string>; allowUnsafeUrl?: boolean } & Record<string, WireValue>
-  >(options);
-  // The types forbid this, but an untyped caller could otherwise replace the validated URL.
-  if ("url" in named || (extra && "url" in extra)) {
-    throw new ValidationError("extract(): url cannot be passed through options or extra");
-  }
-  if (allowUnsafeUrl !== true) validatePublicUrl(url);
+  const ownParams = [...COMMON_PARAMS, ...(API_PARAMS.get(api) ?? [])];
   for (const [key, value] of Object.entries(named)) {
     if (value === undefined) continue;
+    if (key in params && !ownParams.includes(key)) {
+      throw new ValidationError(`extract(): ${key} is not an option of the ${api} API and is already set`);
+    }
     params[key] = Array.isArray(value) ? value.join(",") : typeof value === "boolean" ? String(value) : unsafeCast<string | number>(value);
   }
-  if (extra) Object.assign(params, extra);
-  return { params, wireTimeout: Number(params.timeout) };
+  for (const [key, value] of Object.entries(extra ?? {})) {
+    if (key in params || ownParams.includes(key)) {
+      throw new ValidationError(`extract(): ${key} cannot be passed through extra; it has its own option or is already set`);
+    }
+    params[key] = value;
+  }
+  return { params, wireTimeout: params.timeout };
 }
 
-function parseResponse<T extends ExtractResponse>(data: T, token: string): T {
-  if ("errorCode" in data) {
-    throw new ExtractionError(Number(data.errorCode), redactSecrets(data.error ?? "", token));
+async function parseResponse(response: Response, token: string): Promise<ExtractResponse> {
+  const body = await readText(response);
+  const data = parseBody(response, body, token);
+  if (!isJsonObject(data)) throw invalidResponse(response, "the body is not a JSON object", body, token);
+  if (reportsError(data)) {
+    const { error } = data;
+    const text = typeof error === "string" ? error : error === undefined ? "" : JSON.stringify(error);
+    throw new ExtractionError(Number(data.errorCode), redactSecrets(text, token));
   }
   return data;
-}
-
-function normalizeUrl(url: string): string {
-  // Only a bare host gets a scheme: "ftp://x" must not turn into "https://ftp://x".
-  return /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`;
 }
 
 export async function extract(
@@ -221,13 +285,14 @@ export async function extract(
   fmt = "markdown",
   options: ExtractOptions = {},
 ): Promise<ExtractResponse> {
-  const normalized = normalizeUrl(url);
-  const { params, wireTimeout } = buildParams(client, normalized, fmt, options);
+  checkApiName(api);
+  const { params, wireTimeout } = buildParams(client, url, api, fmt, options);
   const response = await client.http.get(`${client.analyzeUrl}/${api}`, {
     params,
+    signal: options.signal,
     // Never let the client abort before the server's own `timeout` can answer.
     timeout: Math.max(client.http.defaultTimeout, wireTimeout + TRANSPORT_TIMEOUT_HEADROOM),
   });
   await ensureOk(response, client.token);
-  return parseResponse(parseJsonText<ExtractResponse>(await readText(response)), client.token);
+  return parseResponse(response, client.token);
 }

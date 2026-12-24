@@ -72,6 +72,7 @@ export {
   AuthError,
   NotFoundError,
   RateLimitError,
+  InvalidResponseError,
   JobError,
   ExtractionError,
 } from "./errors.js";
@@ -92,7 +93,7 @@ export {
 } from "./dql-builder.js";
 export { validatePublicUrl } from "./url.js";
 export { redactSecrets } from "./redact.js";
-export type { FetchFn, QueryParams, RetryPolicy } from "./http.js";
+export type { CallOptions, FetchFn, QueryParams, RetryPolicy } from "./http.js";
 export type { JsonObject } from "./json.js";
 
 // Response/shared types (generated-backed where a spec defines a schema; hand-written

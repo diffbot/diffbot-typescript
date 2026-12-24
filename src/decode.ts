@@ -1,7 +1,7 @@
 /**
  * The one place in the core package allowed to use `as` / unsafe JSON parsing.
- * Every other module reads response bodies through these functions instead of
- * calling `JSON.parse` or casting directly, so a lint rule can enforce that split.
+ * Every other module goes through these functions instead of casting directly, so a lint
+ * rule can enforce that split. Response bodies are read and checked in src/response.ts.
  */
 import type { JsonObject } from "./json.js";
 import { redactSecrets } from "./redact.js";
@@ -17,14 +17,15 @@ export function headersToRecord(headers: Headers, token?: string): Record<string
 
 /**
  * Best-effort extraction of `{message, requestId}` from an API error body. Never throws.
- * Falls back to `error` for the `{ errorCode, error }` shape several Diffbot APIs use.
+ * Falls back to `error` for the `{ errorCode, error }` shape several Diffbot APIs use, and
+ * to `error.message` for the `{ error: { message } }` shape of a chat completion stream.
  */
 export function tryParseErrorBody(body: string): { message?: string; requestId?: string } {
   try {
     const data = JSON.parse(body) as { message?: unknown; error?: unknown; requestId?: unknown };
+    const nested = isJsonObject(data.error) ? data.error.message : data.error;
     return {
-      message:
-        typeof data.message === "string" ? data.message : typeof data.error === "string" ? data.error : undefined,
+      message: typeof data.message === "string" ? data.message : typeof nested === "string" ? nested : undefined,
       requestId: typeof data.requestId === "string" ? data.requestId : undefined,
     };
   } catch {
@@ -32,26 +33,23 @@ export function tryParseErrorBody(body: string): { message?: string; requestId?:
   }
 }
 
-export async function readText(response: Response): Promise<string> {
-  return response.text();
+/** True for a JSON object; false for `null`, arrays and primitives. */
+export function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function readBytes(response: Response): Promise<Uint8Array> {
-  const buffer = await response.arrayBuffer();
-  return new Uint8Array(buffer);
+/** An object with no prototype, so a caller-supplied `__proto__` key is an ordinary key. */
+export function emptyRecord<V>(): Record<string, V> {
+  return Object.create(null) as Record<string, V>;
 }
 
 /* eslint-disable @typescript-eslint/no-unnecessary-type-parameters --
    T appears only in the return position by design: these are type-assertion
    helpers, not narrowing generics, so a caller supplying T is the whole point. */
 
-/** Parse already-read text as JSON. The sole sanctioned `as` for response payloads. */
+/** Parse already-read text as JSON. Throws `SyntaxError`. */
 export function parseJsonText<T = JsonObject>(text: string): T {
   return JSON.parse(text) as T;
-}
-
-export async function readJson<T = JsonObject>(response: Response): Promise<T> {
-  return parseJsonText<T>(await response.text());
 }
 
 /**
@@ -64,33 +62,3 @@ export function unsafeCast<T>(value: unknown): T {
   return value as T;
 }
 /* eslint-enable @typescript-eslint/no-unnecessary-type-parameters */
-
-/**
- * Line-delimited JSON (`format=jsonl`), streamed when the runtime exposes a readable
- * body and falling back to a single read + split otherwise (e.g. in test mocks).
- */
-export async function* readNdjson<T = unknown>(response: Response): AsyncGenerator<T> {
-  if (!response.body) {
-    const text = await response.text();
-    for (const line of text.split("\n")) {
-      if (line.trim()) yield parseJsonText<T>(line);
-    }
-    return;
-  }
-
-  const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n");
-    buffer = parts.pop() ?? "";
-    for (const line of parts) {
-      if (line.trim()) yield parseJsonText<T>(line);
-    }
-  }
-  if (buffer.trim()) yield parseJsonText<T>(buffer);
-}

@@ -214,17 +214,18 @@ describe("HttpClient Retry-After ceiling (maxDelayMs)", () => {
   });
 
   async function expectNoRetry(status: number, retryAfter: string): Promise<unknown> {
-    vi.useFakeTimers({ toFake: ["setTimeout", "Date"], now: NOW });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: NOW });
     const { state, fetchFn } = failOnce(status, retryAfter);
     const client = new HttpClient(fetchFn, 30_000, "test-agent", { maxDelayMs: 10_000 });
     const response = await client.get("https://example.com/x");
     expect(state.calls).toBe(1);
     expect(response.status).toBe(status);
-    expect(vi.getTimerCount()).toBe(0);
     const error = await ensureOk(response, "test-token").then(
       () => undefined,
       (e: unknown) => e,
     );
+    // Neither a backoff sleep nor the attempt's timeout outlives the call.
+    expect(vi.getTimerCount()).toBe(0);
     // The body was not discarded, so the error carries it.
     expect((error as APIError).body).toBe("slow down");
     return error;
@@ -271,5 +272,92 @@ describe("raiseForStatus", () => {
 
   it("is a no-op for an ok response", () => {
     expect(() => raiseForStatus(new Response("", { status: 200 }))).not.toThrow();
+  });
+});
+
+describe("HttpClient signal", () => {
+  const hang: FetchFn = () => new Promise<Response>(() => undefined);
+
+  it("rejects with the signal's reason without waiting for the server, and does not retry", async () => {
+    let calls = 0;
+    const client = new HttpClient(
+      (...args) => {
+        calls++;
+        return hang(...args);
+      },
+      30_000,
+      "test-agent",
+    );
+    const controller = new AbortController();
+    const pending = client.get("https://example.com/x", { signal: controller.signal });
+    const reason = new Error("stop");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(calls).toBe(1);
+  });
+
+  it("sends nothing for a signal that has already aborted", async () => {
+    let calls = 0;
+    const client = new HttpClient(
+      createMockFetch(() => {
+        calls++;
+        return jsonResponse({});
+      }),
+      30_000,
+      "test-agent",
+    );
+    await expect(client.get("https://example.com/x", { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(calls).toBe(0);
+  });
+
+  it("cuts a backoff sleep short", async () => {
+    const controller = new AbortController();
+    const client = new HttpClient(
+      createMockFetch(() => {
+        setTimeout(() => controller.abort(), 5);
+        return new Response("", { status: 429, headers: { "retry-after": "5" } });
+      }),
+      30_000,
+      "test-agent",
+    );
+    const start = Date.now();
+    await expect(client.get("https://example.com/x", { signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(Date.now() - start).toBeLessThan(2_000);
+  });
+
+  it("times out with a TimeoutError even if fetch ignores its signal", async () => {
+    const client = new HttpClient(hang, 10, "test-agent", false);
+    await expect(client.get("https://example.com/x")).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+});
+
+describe("HttpClient redirects of a request with a Bearer token", () => {
+  function redirecting(location: string) {
+    const urls: string[] = [];
+    const fetchFn: FetchFn = (input, init) => {
+      urls.push(input as string);
+      expect(init?.redirect).toBe("manual");
+      return Promise.resolve(
+        urls.length === 1 ? new Response(null, { status: 307, headers: { location } }) : jsonResponse({ ok: true }),
+      );
+    };
+    const client = new HttpClient(fetchFn, 30_000, "test-agent", false);
+    return { urls, call: () => client.get("https://example.com/x", { headers: { Authorization: "Bearer t" } }) };
+  }
+
+  it("follows one within the origin", async () => {
+    const { urls, call } = redirecting("/x/");
+    expect((await call()).status).toBe(200);
+    expect(urls).toEqual(["https://example.com/x", "https://example.com/x/"]);
+  });
+
+  it.each(["https://other.example/x", "http://example.com/x"])("does not follow one to %s", async (location) => {
+    const { urls, call } = redirecting(location);
+    expect((await call()).status).toBe(307);
+    expect(urls).toHaveLength(1);
   });
 });

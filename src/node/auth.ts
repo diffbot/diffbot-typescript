@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolveTokenFromEnv, type TokenSource } from "@diffbot/typescript";
@@ -12,15 +12,22 @@ export function defaultCredentialsPath(): string {
 /** Mutable for tests; defaults to `~/.diffbot/credentials`. */
 export const authConfig: { credentialsPath?: string } = {};
 
-function readCredentialsFile(path: string): string {
-  if (!existsSync(path)) {
+/**
+ * The token in a credentials file, or `""`. A file that is missing, unreadable or not UTF-8
+ * is the same as no file: no error is thrown, since one could quote the content.
+ */
+function readCredentialsFile(path?: string): string {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path ?? defaultCredentialsPath()));
+  } catch {
     return "";
   }
-  const text = readFileSync(path, "utf8");
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (trimmed.startsWith(`${TOKEN_ENV_VAR}=`)) {
-      return trimmed.slice(TOKEN_ENV_VAR.length + 1).trim();
+      const token = trimmed.slice(TOKEN_ENV_VAR.length + 1).trim();
+      if (token) return token;
     }
   }
   return "";
@@ -36,5 +43,5 @@ export function resolveToken(token?: string | null, env?: TokenSource): string {
   if (fromEnv) {
     return fromEnv;
   }
-  return readCredentialsFile(authConfig.credentialsPath ?? defaultCredentialsPath());
+  return readCredentialsFile(authConfig.credentialsPath);
 }

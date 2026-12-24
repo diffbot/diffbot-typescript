@@ -161,8 +161,8 @@ describe("extract options", () => {
 
   describe("timeout vs transport timeout", () => {
     function spyTransport() {
-      const spy = vi.spyOn(AbortSignal, "timeout");
-      return () => spy.mock.calls.map((c) => c[0]);
+      const spy = vi.spyOn(globalThis, "setTimeout");
+      return () => spy.mock.calls.map((c) => c[1]);
     }
 
     it("sends a caller timeout on the wire and raises the transport timeout above it", async () => {
@@ -191,12 +191,15 @@ describe("extract options", () => {
 });
 
 describe("extract URL validation", () => {
-  function spyClient() {
+  function spyClient(options: { allowNonPublicUrls?: boolean } = {}) {
     const sent: string[] = [];
-    const db = makeClient((req) => {
-      sent.push(req.params.get("url") ?? "");
-      expect(req.params.has("allowUnsafeUrl")).toBe(false);
-      return jsonResponse({ objects: [] });
+    const db = new DiffbotClient({
+      ...options,
+      token: "test-token",
+      fetch: createMockFetch((req) => {
+        sent.push(req.params.get("url") ?? "");
+        return jsonResponse({ objects: [] });
+      }),
     });
     return { db, sent };
   }
@@ -213,32 +216,79 @@ describe("extract URL validation", () => {
   ])("rejects %s by default without sending a request", async (url) => {
     const { db, sent } = spyClient();
     await expect(extract(db, url)).rejects.toBeInstanceOf(ValidationError);
-    await expect(extract(db, url, "article", "json", { allowUnsafeUrl: false })).rejects.toBeInstanceOf(
-      ValidationError,
-    );
     expect(sent).toEqual([]);
   });
 
-  it("can be opted out of per call, without sending the flag", async () => {
-    const { db, sent } = spyClient();
-    await extract(db, "http://localhost:3000", "analyze", "json", { allowUnsafeUrl: true });
-    expect(sent).toEqual(["http://localhost:3000"]);
+  it("accepts non-public hosts, but not malformed URLs, with the client's allowNonPublicUrls", async () => {
+    const { db, sent } = spyClient({ allowNonPublicUrls: true });
+    await extract(db, "http://localhost:3000");
+    await extract(db, "10.0.0.1:8080/x");
+    for (const url of ["file:///etc/passwd", "https://user:pass@localhost", ""]) {
+      await expect(extract(db, url)).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(sent).toEqual(["http://localhost:3000", "https://10.0.0.1:8080/x"]);
   });
 
-  it("adds a scheme to bare hosts that merely start with 'http' and keeps an upper-case one", async () => {
+  it("does not take the opt-out per call, where a model could set it", async () => {
+    const { db, sent } = spyClient();
+    const options = { allowUnsafeUrl: true } as unknown as object;
+    await expect(extract(db, "http://localhost", "analyze", "json", options)).rejects.toBeInstanceOf(ValidationError);
+    expect(sent).toEqual([]);
+  });
+
+  it("adds a scheme to bare hosts that merely start with 'http' and lower-cases an upper-case one", async () => {
     const { db, sent } = spyClient();
     await extract(db, "httpbin.org/get");
     await extract(db, "HTTPS://example.com");
-    expect(sent).toEqual(["https://httpbin.org/get", "HTTPS://example.com"]);
+    expect(sent).toEqual(["https://httpbin.org/get", "https://example.com"]);
   });
 
-  it("does not let extra or untyped options replace the validated URL", async () => {
+  it("does not let extra or untyped options replace a parameter the SDK sets", async () => {
     const { db, sent } = spyClient();
-    const viaExtra = { extra: { url: "http://127.0.0.1" } } as unknown as object;
-    const viaOption = { url: "http://127.0.0.1" } as unknown as object;
-    for (const options of [viaExtra, viaOption]) {
+    for (const options of [
+      { extra: { url: "http://127.0.0.1" } },
+      { url: "http://127.0.0.1" },
+      { extra: { token: "other" } },
+      { token: "other" },
+      { extra: { timeout: "1" } },
+    ] as unknown as object[]) {
       await expect(extract(db, "example.com", "analyze", "json", options)).rejects.toBeInstanceOf(ValidationError);
     }
     expect(sent).toEqual([]);
+  });
+});
+
+describe("extract api name", () => {
+  it.each([
+    "../v4/account",
+    "../v3/crawl?name=x&delete=1",
+    "article?x=1",
+    "article/x",
+    "crawl",
+    "Crawl",
+    "bulk",
+    "custom",
+    "account",
+    "search",
+    "",
+    "a".repeat(101),
+  ])("rejects %j without sending a request", async (api) => {
+    let calls = 0;
+    const db = makeClient(() => {
+      calls++;
+      return jsonResponse({});
+    });
+    await expect(extract(db, "example.com", api)).rejects.toBeInstanceOf(ValidationError);
+    expect(calls).toBe(0);
+  });
+
+  it("accepts a Custom API name", async () => {
+    let url = "";
+    const db = makeClient((req) => {
+      url = req.url;
+      return jsonResponse({});
+    });
+    await extract(db, "example.com", "my_api-2");
+    expect(url).toBe("https://api.diffbot.com/v3/my_api-2");
   });
 });

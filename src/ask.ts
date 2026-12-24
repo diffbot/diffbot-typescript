@@ -1,9 +1,12 @@
 import type { DiffbotClient } from "./client.js";
-import { parseJsonText, unsafeCast } from "./decode.js";
+import { isJsonObject, parseJsonText, unsafeCast } from "./decode.js";
 import { ValidationError } from "./errors.js";
-import { ensureOk } from "./http.js";
+import { closable } from "./exchange.js";
+import { ensureOk, type CallOptions } from "./http.js";
 import type { JsonObject } from "./json.js";
-import type { ChatCompletionChunk, ChatCompletionRequest, ChatRole } from "./types/undocumented.js";
+import { capMessage } from "./redact.js";
+import { invalidResponse, readLines, reportedError, reportsError } from "./response.js";
+import type { ChatCompletionRequest, ChatRole } from "./types/undocumented.js";
 
 export type { ChatRole } from "./types/undocumented.js";
 
@@ -30,7 +33,7 @@ export interface ResponseFormat extends JsonObject {
   json_schema?: { name?: string; schema: JsonObject };
 }
 
-export interface AskOptions {
+export interface AskOptions extends CallOptions {
   /**
    * Constrain the output, e.g. `{ type: "json_object" }` or `jsonSchemaFormat(schema)`.
    * Prefer a schema: `json_object` applies no server-side grammar.
@@ -123,7 +126,7 @@ export function extractJson(text: string): unknown {
   }
 
   throw new ValidationError(
-    `could not parse JSON from the model response: ${JSON.stringify(text.slice(0, 200))}`,
+    `could not parse JSON from the model response: ${JSON.stringify(capMessage(text, 200))}`,
   );
 }
 
@@ -164,43 +167,28 @@ function checkToolCallLeak<T>(parsed: T): T {
   return parsed;
 }
 
-function parseChunk(line: string): string | undefined {
-  try {
-    const chunk = parseJsonText<ChatCompletionChunk>(line.replace(/^data: /, ""));
-    return chunk.choices?.[0]?.delta?.content ?? undefined;
-  } catch {
-    return undefined;
-  }
+/** True for an event that reports a failure, in any of the shapes a chat completion stream uses. */
+function isErrorEvent(eventName: string, data: unknown): boolean {
+  if (eventName === "error") return true;
+  if (!isJsonObject(data)) return false;
+  const hasError = data.error !== undefined && data.error !== null && data.error !== false;
+  return hasError || reportsError(data) || data.type === "error" || data.object === "error";
 }
 
-function* linesFromText(text: string): Generator<string> {
-  for (const line of text.split("\n")) {
-    if (line) yield line;
-  }
+/** The text delta of a chat completion chunk, or `undefined` if it has none. */
+function textDelta(data: unknown): string | undefined {
+  if (!isJsonObject(data) || !Array.isArray(data.choices)) return undefined;
+  const choice: unknown = data.choices[0];
+  if (!isJsonObject(choice) || !isJsonObject(choice.delta)) return undefined;
+  const { content } = choice.delta;
+  return typeof content === "string" ? content : undefined;
 }
 
-async function* linesFromStream(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split("\n");
-    buffer = parts.pop() ?? "";
-    for (const line of parts) {
-      if (line) yield line;
-    }
-  }
-  if (buffer) yield buffer;
-}
-
-export async function* ask(
+async function* answerChunks(
   client: DiffbotClient,
   messages: ChatMessage[],
-  options: AskOptions = {},
+  options: AskOptions,
+  closed: AbortSignal,
 ): AsyncGenerator<string> {
   validateResponseFormat(options.responseFormat);
   const headers = { Authorization: `Bearer ${client.token}` };
@@ -208,22 +196,62 @@ export async function* ask(
   if (options.responseFormat !== undefined) payload.response_format = options.responseFormat;
 
   const timeout = options.timeout ?? Math.max(client.http.defaultTimeout, ASK_TIMEOUT);
-  const response = await client.http.post(client.llmUrl, { headers, json: payload, timeout });
+  const signal = [options.signal, closed];
+  const response = await client.http.post(client.llmUrl, { headers, json: payload, timeout, signal });
   await ensureOk(response, client.token);
 
-  if (response.body) {
-    for await (const line of linesFromStream(response.body)) {
-      const content = parseChunk(line);
-      if (content) yield content;
+  let answered = false;
+  let eventName = "";
+  for await (const { text, terminated } of readLines(response)) {
+    const line = text.trim();
+    if (!line) {
+      eventName = "";
+      continue;
     }
-    return;
+    if (line.startsWith("event:")) {
+      eventName = line.slice("event:".length).trim();
+      continue;
+    }
+    const payloadText = line.replace(/^data: ?/, "");
+    let data: unknown;
+    let parsed = true;
+    try {
+      data = parseJsonText<unknown>(payloadText);
+    } catch {
+      parsed = false;
+    }
+    // Text already yielded cannot be recalled, so the failure follows it.
+    if (isErrorEvent(eventName, data)) throw reportedError(response, payloadText, client.token);
+    if (!parsed) {
+      // Keep-alive comments and "[DONE]" are not JSON. Half a chunk at the very end is a cut stream.
+      if (!terminated && /^(?:data: ?)?\{/.test(line)) {
+        throw invalidResponse(response, "the stream was cut short", payloadText, client.token);
+      }
+      continue;
+    }
+    const content = textDelta(data);
+    if (content) {
+      answered = true;
+      yield content;
+    }
   }
+  if (!answered) throw invalidResponse(response, "the stream ended without an answer", "", client.token);
+}
 
-  const text = await response.text();
-  for (const line of linesFromText(text)) {
-    const content = parseChunk(line);
-    if (content) yield content;
-  }
+/**
+ * Stream the Diffbot LLM's answer as text chunks. Throws `APIError` if the stream reports an
+ * error, also after some text, and `InvalidResponseError` if it is cut short or has no
+ * answer. Leaving the loop early, or aborting `signal`, closes the connection.
+ */
+export function ask(
+  client: DiffbotClient,
+  messages: ChatMessage[],
+  options: AskOptions = {},
+): AsyncGenerator<string> {
+  const closed = new AbortController();
+  return closable(answerChunks(client, messages, options, closed.signal), () => {
+    closed.abort();
+  });
 }
 
 export interface AskJsonOptions<T> extends AskOptions {
@@ -249,7 +277,8 @@ export async function askJson<T = unknown>(
 ): Promise<T> {
   const responseFormat = resolveFormat(schema, options.responseFormat);
   let text = "";
-  for await (const chunk of ask(client, messages, { responseFormat, timeout: options.timeout })) text += chunk;
+  const { timeout, signal } = options;
+  for await (const chunk of ask(client, messages, { responseFormat, timeout, signal })) text += chunk;
   const parsed = checkToolCallLeak(extractJson(text));
   return options.parse ? options.parse(parsed) : unsafeCast<T>(parsed);
 }

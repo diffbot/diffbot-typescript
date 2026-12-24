@@ -7,6 +7,7 @@ describe("validatePublicUrl", () => {
     "https://example.com:8443/path?q=1#frag",
     "HTTPS://Example.COM/",
     "https://8.8.8.8/",
+    "https://168.63.129.16/",
     "https://100.63.255.255/",
     "https://100.128.0.0/",
     "https://172.15.255.255/",
@@ -39,6 +40,7 @@ describe("validatePublicUrl", () => {
     "https://user:pass@example.com",
     "https://user@example.com",
     "https://:pass@example.com",
+    "https://@example.com",
     // control characters, parser differentials, malformed
     "https://example.com/\n",
     "https://exa\tmple.com",
@@ -47,6 +49,8 @@ describe("validatePublicUrl", () => {
     "https://example.com\\@127.0.0.1/",
     "https://",
     "https://exa mple.com",
+    "https://example.com/a b",
+    "https:///example.com",
     "https://999.999.999.999/",
     // loopback, including shorthand spellings new URL() normalizes
     "http://127.0.0.1",
@@ -69,7 +73,6 @@ describe("validatePublicUrl", () => {
     "http://100.64.0.1",
     "http://100.100.100.200",
     "http://100.127.255.255",
-    "http://168.63.129.16",
     "http://192.0.0.192",
     "http://192.0.2.1",
     "http://192.88.99.1",

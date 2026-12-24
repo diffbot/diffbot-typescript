@@ -12,6 +12,7 @@ export default tseslint.config(
       "coverage/**",
       "src/generated/**",
       "fixtures/**",
+      "oracles/**",
       "tests/**",
       "scripts/**",
       "*.config.*",

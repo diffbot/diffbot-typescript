@@ -4,6 +4,7 @@ import {
   APIError,
   DiffbotClient,
   ExtractionError,
+  ValidationError,
   account,
   crawl,
   crawlDownload,
@@ -60,6 +61,27 @@ function client(handler: Parameters<typeof createMockFetch>[0]) {
 async function drain(events: AsyncGenerator<unknown>): Promise<void> {
   for await (const event of events) void event;
 }
+
+describe("a client's debug forms", () => {
+  it("show no token", () => {
+    const db = new DiffbotClient({ token: TOKEN });
+    expect(db.token).toBe(TOKEN);
+    expect(inspect(db, { depth: 10 }) + JSON.stringify(db)).not.toContain(TOKEN);
+  });
+});
+
+describe("error message cap", () => {
+  it.each([jsonResponse({ message: "x".repeat(50_000) }, 500), new Response("x".repeat(50_000), { status: 500 })])(
+    "holds, says what was cut, and keeps the body",
+    async (response) => {
+      const error = await account(client(() => response)).catch((e: unknown) => e as APIError);
+      const { message, body } = error as APIError;
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).toMatch(/\.\.\. \[truncated\]$/);
+      expect(body.length).toBeGreaterThanOrEqual(50_000);
+    },
+  );
+});
 
 const LEAK = `token ${TOKEN} url ?token=${OTHER} Bearer ${OTHER} {"token":"${OTHER}"}`;
 
@@ -131,9 +153,54 @@ describe("thrown errors never carry the token", () => {
   });
 
   it("invalid header values that quote a Bearer token", async () => {
-    const db = new DiffbotClient({ token: `${TOKEN}\nx`, fetch: createMockFetch(() => jsonResponse({})) });
-    const dump = await failureDump(webSearch(db, "q"));
-    expect(dump).not.toContain(TOKEN);
+    const db = new DiffbotClient({
+      token: TOKEN,
+      retry: false,
+      fetch: (_input, init) =>
+        Promise.reject(new TypeError(`invalid header value: ${new Headers(init?.headers).get("authorization") ?? ""}`)),
+    });
+    expectClean(await failureDump(webSearch(db, "q")));
+  });
+
+  it("a token with a control character is rejected without quoting it", () => {
+    for (const token of [`${TOKEN}\nx`, `${TOKEN}\u0085`]) {
+      let error: unknown;
+      try {
+        new DiffbotClient({ token });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(inspect(error)).not.toContain(TOKEN);
+    }
+  });
+
+  it("a token echoed percent-encoded or JSON-escaped", async () => {
+    const token = 'ab+cd/ef="gh%ij\\klmnopqrstuvwxyz';
+    const lower = encodeURIComponent(token).toLowerCase();
+    const db = new DiffbotClient({
+      token,
+      retry: false,
+      fetch: () =>
+        Promise.resolve(jsonResponse({ message: `x ${encodeURIComponent(token)} ${lower} ${token} y` }, 500)),
+    });
+    const error = await account(db).catch((e: unknown) => e as APIError);
+    expect(error).toMatchObject({ apiMessage: "x REDACTED REDACTED REDACTED y" });
+  });
+
+  it("own properties of an error thrown by a custom fetch", async () => {
+    const error = Object.assign(new Error("boom"), {
+      config: { url: `https://x/?t=${TOKEN}`, list: [TOKEN] },
+      errors: [new Error(TOKEN)],
+    });
+    const db = new DiffbotClient({ token: TOKEN, retry: false, fetch: () => Promise.reject(error) });
+    expectClean(await failureDump(account(db)));
+  });
+
+  it("a frozen error is replaced, keeping its name", async () => {
+    const error = Object.freeze(Object.assign(new Error(`GET ?token=${TOKEN}`), { name: "TimeoutError" }));
+    const db = new DiffbotClient({ token: TOKEN, retry: false, fetch: () => Promise.reject(error) });
+    await expect(account(db)).rejects.toMatchObject({ name: "TimeoutError", message: "GET ?token=REDACTED" });
   });
 
   it("errors constructed directly still scrub the generic patterns", () => {

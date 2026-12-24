@@ -45,3 +45,23 @@ jobs:
         working-directory: fixtures/worker
       - run: pnpm exec vitest run
         working-directory: fixtures/worker
+
+  # Conformance suite in its own package: @tanstack/oracles needs Node 20+ and Vitest 4.1+,
+  # while the package itself supports Node 18 and tests with Vitest 3.
+  oracles:
+    name: conformance oracles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: oracles/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: oracles
+      - run: pnpm typecheck
+        working-directory: oracles
+      - run: pnpm test
+        working-directory: oracles

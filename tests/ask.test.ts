@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANY_OBJECT_SCHEMA, DiffbotClient, ask, askJson, extractJson, jsonSchemaFormat } from "../src/index.js";
+import { ANY_OBJECT_SCHEMA, DiffbotClient, InvalidResponseError, ask, askJson, extractJson, jsonSchemaFormat } from "../src/index.js";
 import { createMockFetch, jsonResponse, sseResponse } from "./helpers/mock-fetch.js";
 
 function makeClient(handler: Parameters<typeof createMockFetch>[0]) {
@@ -42,14 +42,14 @@ describe("ask", () => {
     });
 
     function run(clientTimeout: number | undefined, timeout?: number) {
-      const spy = vi.spyOn(AbortSignal, "timeout");
+      const spy = vi.spyOn(globalThis, "setTimeout");
       const db = new DiffbotClient({
         token: "test-token",
         timeout: clientTimeout,
         fetch: createMockFetch(() => sseResponse(`${CHUNK("Hi")}\n`)),
       });
       return collect(ask(db, [{ role: "user", content: "x" }], { timeout })).then(() =>
-        spy.mock.calls.map((c) => c[0]),
+        spy.mock.calls.map((c) => c[1]),
       );
     }
 
@@ -90,6 +90,48 @@ describe("ask", () => {
     await expect(collect(ask(db, [{ role: "user", content: "x" }]))).rejects.toMatchObject({
       name: "AuthError",
     });
+  });
+});
+
+describe("ask failures inside an HTTP 200 stream", () => {
+  const QUESTION = [{ role: "user" as const, content: "x" }];
+
+  it.each([
+    `data: ${JSON.stringify({ error: { message: "overloaded" } })}`,
+    `data: ${JSON.stringify({ errorCode: 500, error: "overloaded" })}`,
+    'event: error\ndata: {"message":"overloaded"}',
+  ])("yields the text so far, then throws for %j", async (event) => {
+    const db = makeClient(() => sseResponse(`${CHUNK("partial")}\n\n${event}\n\n${CHUNK("more")}\n`));
+    const answer = ask(db, QUESTION);
+    expect((await answer.next()).value).toBe("partial");
+    await expect(answer.next()).rejects.toMatchObject({ name: "APIError", apiMessage: "overloaded" });
+  });
+
+  it.each(["", "data: [DONE]\n", `${CHUNK("")}\n`, "null"])("throws for a stream without an answer (%j)", async (body) => {
+    await expect(collect(ask(makeClient(() => sseResponse(body)), QUESTION))).rejects.toBeInstanceOf(
+      InvalidResponseError,
+    );
+  });
+
+  it("throws for a stream that is cut inside a chunk", async () => {
+    const db = makeClient(() => sseResponse(`${CHUNK("partial")}\n${CHUNK("rest").slice(0, 20)}`));
+    await expect(collect(ask(db, QUESTION))).rejects.toBeInstanceOf(InvalidResponseError);
+  });
+
+  it("cancels the body when the loop is left early, and settles while the server is silent", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode(`${CHUNK("a")}\n`)),
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    const answer = ask(makeClient(() => new Response(body)), QUESTION);
+    await answer.next();
+    const pending = answer.next();
+    await answer.return(undefined);
+    expect(await pending).toEqual({ done: true, value: undefined });
+    expect(cancelled).toBe(true);
   });
 });
 

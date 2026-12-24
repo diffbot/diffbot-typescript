@@ -1,14 +1,31 @@
-import { parseJsonText } from "./decode.js";
-import type {
-  FieldMeta,
-  OntologyDocument,
-  OntologyTypeDef,
-  TaxonomyNode,
-} from "./types/undocumented.js";
+import { isJsonObject, parseJsonText, unsafeCast } from "./decode.js";
+import { ValidationError } from "./errors.js";
+import type { JsonObject } from "./json.js";
+import type { FieldMeta, OntologyDocument } from "./types/undocumented.js";
 
 export type { FieldMeta, OntologyDocument } from "./types/undocumented.js";
 
 type FieldEntry = [string, FieldMeta];
+
+/* The document comes from the server unchecked, so nothing below assumes a declared shape. */
+
+const isEntry = (entry: [string, unknown]): entry is [string, JsonObject] => isJsonObject(entry[1]);
+
+/** The object members of `value`; empty if it is not an object. */
+function entriesOf(value: unknown): Array<[string, JsonObject]> {
+  return isJsonObject(value) ? Object.entries(value).filter(isEntry) : [];
+}
+
+function namesOf(value: unknown): string[] {
+  return isJsonObject(value) ? Object.keys(value).sort() : [];
+}
+
+/** The own member `name` of `container`, if it is an object. */
+function memberOf(container: unknown, name: string): JsonObject | undefined {
+  if (!isJsonObject(container) || !Object.hasOwn(container, name)) return undefined;
+  const member = container[name];
+  return isJsonObject(member) ? member : undefined;
+}
 
 export class Ontology {
   readonly data: OntologyDocument;
@@ -17,42 +34,39 @@ export class Ontology {
     this.data = data;
   }
 
+  /** Throws `ValidationError` if `raw` is not a JSON object. */
   static fromJson(raw: string | Uint8Array): Ontology {
     const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
-    return new Ontology(parseJsonText<OntologyDocument>(text));
+    let data: unknown;
+    try {
+      data = parseJsonText<unknown>(text);
+    } catch {
+      throw new ValidationError("the ontology is not valid JSON");
+    }
+    if (!isJsonObject(data)) throw new ValidationError("the ontology is not a JSON object");
+    return new Ontology(data);
   }
 
   types(): string[] {
-    return Object.keys(this.data.types ?? {}).sort();
+    return namesOf(this.data.types);
   }
 
   composites(): string[] {
-    return Object.keys(this.data.composites ?? {}).sort();
+    return namesOf(this.data.composites);
   }
 
   enums(): string[] {
-    return Object.keys(this.data.enums ?? {}).sort();
+    return namesOf(this.data.enums);
   }
 
   taxonomies(): string[] {
-    return Object.keys(this.data.taxonomies ?? {}).sort();
-  }
-
-  private static fieldsOf(
-    container: Record<string, OntologyTypeDef>,
-    typeName: string,
-  ): Record<string, FieldMeta> {
-    const entry = container[typeName];
-    if (!entry) throw new Error(`Unknown name: ${typeName}`);
-    return entry.fields ?? {};
+    return namesOf(this.data.taxonomies);
   }
 
   fieldsFor(typeName: string): Record<string, FieldMeta> {
-    const types = this.data.types ?? {};
-    const composites = this.data.composites ?? {};
-    if (typeName in types) return Ontology.fieldsOf(types, typeName);
-    if (typeName in composites) return Ontology.fieldsOf(composites, typeName);
-    throw new Error(`${typeName} is not a known entity type or composite`);
+    const entry = memberOf(this.data.types, typeName) ?? memberOf(this.data.composites, typeName);
+    if (!entry) throw new ValidationError(`${typeName} is not a known entity type or composite`);
+    return Object.fromEntries(entriesOf(entry.fields));
   }
 
   static filterFields(
@@ -62,7 +76,7 @@ export class Ontology {
   ): FieldEntry[] {
     const pattern = search ? new RegExp(search, "i") : null;
     const out: FieldEntry[] = [];
-    for (const [name, meta] of Object.entries(fields)) {
+    for (const [name, meta] of entriesOf(fields)) {
       if (!includeDeprecated && meta.isDeprecated) continue;
       if (pattern && !pattern.test(name)) continue;
       out.push([name, meta]);
@@ -71,32 +85,33 @@ export class Ontology {
   }
 
   taxonomyValues(name: string, search?: string | null): string[] {
-    const tax = (this.data.taxonomies ?? {})[name];
-    if (!tax) throw new Error(`Unknown taxonomy: ${name}`);
+    const tax = memberOf(this.data.taxonomies, name);
+    if (!tax) throw new ValidationError(`Unknown taxonomy: ${name}`);
 
     const pattern = search ? new RegExp(search, "i") : null;
     const out: string[] = [];
 
-    const walk = (node: TaxonomyNode): void => {
+    const walkAll = (nodes: unknown): void => {
+      if (Array.isArray(nodes)) for (const node of nodes) walk(node);
+    };
+    const walk = (node: unknown): void => {
+      if (!isJsonObject(node)) return;
       const n = node.name;
       if (typeof n === "string" && (!pattern || pattern.test(n))) {
         out.push(n);
       }
-      for (const child of node.children ?? []) {
-        walk(child);
-      }
+      walkAll(node.children);
     };
 
-    for (const cat of tax.categories ?? []) {
-      walk(cat);
-    }
+    walkAll(tax.categories);
     return out;
   }
 
   enumValues(name: string): string[] {
-    const enumEntry = (this.data.enums ?? {})[name];
-    if (!enumEntry) throw new Error(`Unknown enum: ${name}`);
-    return [...(enumEntry.values ?? [])];
+    const enumEntry = memberOf(this.data.enums, name);
+    if (!enumEntry) throw new ValidationError(`Unknown enum: ${name}`);
+    const { values } = enumEntry;
+    return Array.isArray(values) ? [...unsafeCast<string[]>(values)] : [];
   }
 
   findNamed(search: string): string[] {
