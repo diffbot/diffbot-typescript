@@ -57,10 +57,6 @@ export interface ChatCompletionRequest extends JsonObject {
   response_format?: JsonObject;
 }
 
-export interface ChatCompletionChunk extends JsonObject {
-  choices?: Array<{ delta?: { content?: string } }>;
-}
-
 // ---- Crawl / Bulk job record (crawl.json/bulk.json document examples only) ----
 
 export interface JobStatus extends JsonObject {

@@ -1,10 +1,15 @@
 /** Exception hierarchy for the Diffbot SDK. */
 
 import { tryParseErrorBody } from "./decode.js";
-import { redactSecrets } from "./redact.js";
+import { capMessage, redactSecrets } from "./redact.js";
 
+/** Base class of every SDK error. `message` is capped; see `MAX_ERROR_MESSAGE_LENGTH`. */
 export class DiffbotError extends Error {
   override name = "DiffbotError";
+
+  constructor(message?: string, options?: ErrorOptions) {
+    super(message === undefined ? undefined : capMessage(message), options);
+  }
 }
 
 export class ValidationError extends DiffbotError {
@@ -18,11 +23,15 @@ export class APIError extends DiffbotError {
   requestId: string | undefined;
   headers: Record<string, string> | undefined;
 
-  constructor(statusCode: number, rawBody: string, headers?: Record<string, string>) {
+  constructor(
+    statusCode: number,
+    rawBody: string,
+    headers?: Record<string, string>,
+    options?: ErrorOptions & { detail?: string },
+  ) {
     const body = redactSecrets(rawBody);
     const { message: apiMessage, requestId } = tryParseErrorBody(body);
-    const display = apiMessage ?? (body.length > 200 ? `${body.slice(0, 200)}...` : body);
-    super(`Diffbot API error ${statusCode.toString()}: ${display}`);
+    super(`Diffbot API error ${statusCode.toString()}: ${options?.detail ?? apiMessage ?? body}`, options);
     this.name = "APIError";
     this.statusCode = statusCode;
     this.body = body;
@@ -54,6 +63,24 @@ export class RateLimitError extends APIError {
 /** A 404 from an endpoint with a documented "not found" shape (e.g. a missing job or report). */
 export class NotFoundError extends APIError {
   override name = "NotFoundError";
+}
+
+/**
+ * A successful status whose body is not what the endpoint documents: not JSON, cut short,
+ * the wrong JSON type, or without the part the call returns. `body` is the text received.
+ */
+export class InvalidResponseError extends APIError {
+  override name = "InvalidResponseError";
+
+  constructor(
+    statusCode: number,
+    detail: string,
+    body: string,
+    options: { headers?: Record<string, string>; cause?: unknown } = {},
+  ) {
+    const { headers, ...rest } = options;
+    super(statusCode, body, headers, { ...rest, detail: `invalid response: ${detail}` });
+  }
 }
 
 /**

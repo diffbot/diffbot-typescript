@@ -10,6 +10,8 @@ import {
   crawlDownload,
   crawlGetJob,
   crawlListJobs,
+  InvalidResponseError,
+  ValidationError,
 } from "../src/index.js";
 import { createMockFetch, jsonResponse, type MockHandler } from "./helpers/mock-fetch.js";
 
@@ -273,5 +275,122 @@ describe("crawlDownload", () => {
     await expect(crawlDownload(missing, "nope")).rejects.toMatchObject({ statusCode: 400 });
     const odd = makeClient(() => jsonResponse({ errorCode: 400, error: "No collection record" }));
     await expect(crawlDownload(odd, "nope")).rejects.toBeInstanceOf(JobError);
+  });
+});
+
+describe("crawl requests that change something", () => {
+  it.each([429, 500, 503, 307])("are sent once when the server answers %i", async (status) => {
+    let calls = 0;
+    const db = new DiffbotClient({
+      token: "test-token",
+      retry: { maxAttempts: 5, baseDelayMs: 0 },
+      fetch: createMockFetch(() => {
+        calls++;
+        return new Response("", { status, headers: { location: "https://api.diffbot.com/v3/crawl" } });
+      }),
+    });
+    await expect(crawl(db, "https://example.com").next()).rejects.toMatchObject({ statusCode: status });
+    expect(calls).toBe(1);
+    await expect(crawlDeleteJob(db, "j")).rejects.toMatchObject({ statusCode: status });
+    expect(calls).toBe(2);
+  });
+});
+
+describe("crawl input", () => {
+  function capture() {
+    const sent: URLSearchParams[] = [];
+    const db = makeClient((req) => {
+      sent.push(req.params);
+      return jsonResponse({ jobs: [{ name: "j" }] });
+    });
+    return { db, sent };
+  }
+
+  it("gives every call its own default job name of at most 30 characters", async () => {
+    const { db, sent } = capture();
+    for (let i = 0; i < 50; i++) await crawl(db, "example.com").next();
+    const names = sent.map((params) => params.get("name") ?? "");
+    expect(new Set(names).size).toBe(50);
+    expect(Math.max(...names.map((name) => name.length))).toBeLessThanOrEqual(30);
+  });
+
+  it("normalizes each whitespace-separated seed", async () => {
+    const { db, sent } = capture();
+    await crawl(db, " a.com\nHTTP://b.com/x  c.com:8080 ").next();
+    expect(sent[0]!.get("seeds")).toBe("https://a.com http://b.com/x https://c.com:8080");
+  });
+
+  it.each(["", "a.com http://127.0.0.1", "file:///etc/passwd"])("rejects the seeds %j", async (site) => {
+    const { db, sent } = capture();
+    await expect(crawl(db, site).next()).rejects.toBeInstanceOf(ValidationError);
+    expect(sent).toHaveLength(0);
+  });
+
+  it.each([
+    { notifyWebhook: "http://localhost/hook" },
+    { hops: -2 },
+    { hops: 1.5 },
+    { maxToCrawl: Number.NaN },
+    { crawlDelay: -0.5 },
+    { crawlDelay: Infinity },
+    { pollInterval: -1 },
+  ])("rejects %j", async (options) => {
+    const { db, sent } = capture();
+    await expect(crawl(db, "example.com", options).next()).rejects.toBeInstanceOf(ValidationError);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("sends an explicit zero or false, and leaves out what is not set", async () => {
+    const { db, sent } = capture();
+    await crawl(db, "example.com", { crawlDelay: 0, obeyRobots: false }).next();
+    await crawl(db, "example.com", { crawlDelay: -1 }).next();
+    expect([sent[0]!.get("crawlDelay"), sent[0]!.get("obeyRobots")]).toEqual(["0", "0"]);
+    expect([sent[1]!.has("crawlDelay"), sent[1]!.has("obeyRobots")]).toEqual([false, false]);
+  });
+});
+
+describe("crawl responses on HTTP 200", () => {
+  const calls = {
+    create: (db: DiffbotClient) => crawl(db, "example.com").next(),
+    list: (db: DiffbotClient) => crawlListJobs(db),
+    get: (db: DiffbotClient) => crawlGetJob(db, "j"),
+    delete: (db: DiffbotClient) => crawlDeleteJob(db, "j"),
+    csv: (db: DiffbotClient) => crawlDownload(db, "j", { format: "csv" }),
+  };
+
+  it.each(Object.entries(calls))("%s: an errorCode body fails", async (_name, call) => {
+    const db = makeClient(() => jsonResponse({ errorCode: "500", error: "no collection record." }));
+    await expect(call(db)).rejects.toMatchObject({ name: "APIError", apiMessage: "no collection record." });
+  });
+
+  it.each(["", "null", "[]", "<html>", '{"jobs":'])("a malformed body %j fails", async (body) => {
+    const db = makeClient(() => new Response(body));
+    for (const name of ["create", "list", "get", "delete"] as const) {
+      await expect(calls[name](db)).rejects.toBeInstanceOf(InvalidResponseError);
+    }
+  });
+
+  it("a missing jobs list fails, an empty one does not", async () => {
+    await expect(crawlListJobs(makeClient(() => jsonResponse({})))).rejects.toBeInstanceOf(InvalidResponseError);
+    expect(await crawlListJobs(makeClient(() => jsonResponse({ jobs: [] })))).toEqual([]);
+  });
+
+  it("a watched job that disappears fails", async () => {
+    let calls = 0;
+    const db = makeClient(() => jsonResponse({ jobs: calls++ === 0 ? [{ name: "j" }] : [] }));
+    const events = crawl(db, "example.com", { watch: true });
+    await events.next();
+    await expect(events.next()).rejects.toBeInstanceOf(JobError);
+  });
+
+  it("closing a watched crawl ends its poll wait at once", async () => {
+    const db = makeClient((req) =>
+      req.url.endsWith("/data") ? new Response("") : jsonResponse({ jobs: [{ jobStatus: { status: 7 } }] }),
+    );
+    const events = crawl(db, "example.com", { watch: true, pollInterval: 60_000 });
+    await events.next();
+    const pending = events.next();
+    await events.return(undefined);
+    expect(await pending).toEqual({ done: true, value: undefined });
   });
 });

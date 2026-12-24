@@ -24,11 +24,11 @@ import type { operations as ExtractOps } from "../../src/generated/extract.js";
  * INTENTIONALLY_UNNAMED list, must equal the parameter keys in the vendored spec. A param
  * added to a spec (after `pnpm gen:types`) fails here until it is named or consciously
  * allow-listed; a name that is not in the spec fails too. `extra` is not a wire key, and
- * neither is `allowUnsafeUrl` (client-side only).
+ * neither is `signal` (client-side only).
  *
  */
 
-type Named<O> = Exclude<keyof O & string, "extra" | "allowUnsafeUrl">;
+type Named<O> = Exclude<keyof O & string, "extra" | "signal">;
 type SpecKeys<Q> = keyof NonNullable<Q> & string;
 
 // Cut or positional parameters. Why each is not a named option:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DiffbotClient, ValidationError, dql, dqlFetchOntologyText, dqlParallel } from "../src/index.js";
+import { DiffbotClient, InvalidResponseError, ValidationError, dql, dqlFetchOntologyText, dqlParallel } from "../src/index.js";
 import { createMockFetch, jsonResponse } from "./helpers/mock-fetch.js";
 
 function bodyOf(req: { body?: string }): Record<string, unknown> {
@@ -252,6 +252,100 @@ describe("dqlParallel", () => {
     const db = makeClient((req) => jsonResponse({ size: bodyOf(req).size }));
     const results = await dqlParallel(db, [{ query: "a", size: 50 }]);
     expect(results).toEqual([{ size: 50 }]);
+  });
+});
+
+describe("dql numbers", () => {
+  it.each([{ size: Number.NaN }, { size: Infinity }, { size: -5 }, { size: 1.5 }, { from: -1 }])(
+    "rejects %j without sending a request",
+    async (options) => {
+      let calls = 0;
+      const db = makeClient(() => {
+        calls++;
+        return jsonResponse({});
+      });
+      await expect(dql(db, "q", options)).rejects.toBeInstanceOf(ValidationError);
+      await expect(dqlParallel(db, [{ query: "ok" }, { query: "q", ...options }])).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+      expect(calls).toBe(0);
+    },
+  );
+
+  it("sends size -1 (all results) and 0", async () => {
+    const sizes: unknown[] = [];
+    const db = makeClient((req) => {
+      sizes.push(bodyOf(req).size);
+      return jsonResponse({ data: [] });
+    });
+    await dql(db, "q", { size: -1 });
+    await dql(db, "q", { size: 0 });
+    expect(sizes).toEqual([-1, 0]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])("rejects %d workers", async (workers) => {
+    const db = makeClient(() => jsonResponse({}));
+    await expect(dqlParallel(db, [{ query: "a" }], workers)).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("dqlParallel after a failure", () => {
+  it("cancels the running queries and sends no more", async () => {
+    const sent: unknown[] = [];
+    let aborted = 0;
+    const db = new DiffbotClient({
+      token: "test-token",
+      fetch: (_input, init) => {
+        const { query } = JSON.parse(init?.body as string) as { query: string };
+        sent.push(query);
+        if (query === "bad") return Promise.resolve(jsonResponse({ message: "no" }, 400));
+        init?.signal?.addEventListener("abort", () => aborted++);
+        return new Promise(() => undefined);
+      },
+    });
+    const queries = ["slow", "bad", "c", "d"].map((query) => ({ query }));
+    await expect(dqlParallel(db, queries, 2)).rejects.toMatchObject({ statusCode: 400 });
+    expect(sent).toEqual(["slow", "bad"]);
+    expect(aborted).toBe(1);
+  });
+});
+
+describe("dql responses on HTTP 200", () => {
+  it.each(["", "null", "[]", "5", '{"data":['])("a malformed body %j fails", async (body) => {
+    await expect(dql(makeClient(() => new Response(body)), "q")).rejects.toBeInstanceOf(InvalidResponseError);
+  });
+
+  it.each([{}, { format: "csv" }, { format: "xlsx" }, { raw: true }] as const)(
+    "an errorCode body fails with %j",
+    async (options) => {
+      const db = makeClient(() => jsonResponse({ errorCode: 500, error: "bad query" }));
+      await expect(dql(db, "q", options)).rejects.toMatchObject({ apiMessage: "bad query" });
+    },
+  );
+
+  it("a jsonl stream fails on a line that is not an object, or that reports an error", async () => {
+    for (const line of ["nope", "null", '{"errorCode":500}']) {
+      const records = await dql(makeClient(() => new Response(`{"a":1}\n${line}\n`)), "q", { format: "jsonl" });
+      expect((await records.next()).value).toEqual({ a: 1 });
+      await expect(records.next()).rejects.toMatchObject({ statusCode: 200 });
+    }
+  });
+
+  it("closing a jsonl stream cancels the body, even before the first read", async () => {
+    for (const read of [false, true]) {
+      let signal: AbortSignal | null | undefined;
+      const db = new DiffbotClient({
+        token: "test-token",
+        fetch: (_input, init) => {
+          signal = init?.signal;
+          return Promise.resolve(new Response('{"a":1}\n{"a":2}\n'));
+        },
+      });
+      const records = await dql(db, "q", { format: "jsonl" });
+      if (read) await records.next();
+      await records.return(undefined);
+      expect(signal?.aborted).toBe(true);
+    }
   });
 });
 

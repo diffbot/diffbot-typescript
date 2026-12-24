@@ -33,8 +33,5 @@ function envToken(env: TokenSource | undefined): string {
  * credentials-file fallback, use `resolveToken` from `@diffbot/typescript/node`.
  */
 export function resolveTokenFromEnv(token?: string | null, env?: TokenSource): string {
-  if (token?.trim()) {
-    return token.trim();
-  }
-  return envToken(env);
+  return token?.trim() || envToken(env);
 }

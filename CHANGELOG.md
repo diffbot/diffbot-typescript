@@ -8,28 +8,62 @@ All notable changes to `@diffbot/typescript` are documented here. The format fol
 
 ### ⚠ Breaking changes
 
-- **`extract()` validates the page URL by default** and throws `ValidationError`, without
-  sending a request, for non-http(s) schemes, embedded credentials, control characters,
-  backslashes before the query string, and loopback, private, link-local, CGNAT,
-  reserved or metadata hosts (including `localhost`, `.local`, `.internal`). Pass
-  `{ allowUnsafeUrl: true }` to skip the check.
+- **Page URLs are validated by default**, in `extract()`, crawl seeds and the crawl
+  `notifyWebhook`. `ValidationError` is thrown, without sending a request, for non-http(s)
+  schemes, a missing host, embedded credentials, whitespace, control characters,
+  backslashes before the query string, and loopback, private, link-local, CGNAT or
+  reserved hosts (including `localhost`, `.local`, `.internal`). Create the client with
+  `allowNonPublicUrls: true` to accept such hosts; it does not turn off the other checks.
 - **`dql()` throws `ValidationError` for `extra: { searchArchive }`.** Use the named
   `searchArchive` option.
+- **`extract()` accepts only a plain API name**: 1-100 letters, digits, `-` or `_`, and not
+  `crawl`, `bulk`, `custom`, `account` or `search`. Its options and `extra` can no longer
+  replace `token`, `url` or a parameter that has its own option or is already set.
+- **Crawl create and delete are sent at most once.** `crawl()` no longer retries its create
+  request on a 429, a 5xx or a timeout, whatever the `retry` setting, and neither request
+  follows a redirect. After such a failure, check with `crawlGetJob()`.
+- **Numbers are checked before anything is sent.** NaN, infinities, and out-of-range or
+  fractional values throw `ValidationError` in every numeric option, including `timeout`,
+  `retry` and the `workers` of `dqlParallel()` (at least 1).
+- **`DiffbotClient` rejects a whitespace-only token** and one with a control character, and
+  trims the rest. `client.token` is no longer enumerable, so `util.inspect(client)`,
+  `JSON.stringify(client)` and `{ ...client }` leave it out.
+- **An HTTP 200 that is not a valid answer now fails.** Bodies that are not JSON or lack a
+  part the SDK reads throw the new `InvalidResponseError` (an `APIError`) instead of
+  `SyntaxError` or `TypeError`. A non-zero `errorCode` throws `APIError` from every call,
+  including `crawlDeleteJob()`, `crawlListJobs()` and CSV or raw exports. `ask()` throws for
+  an error event, a stream cut inside an event, and a stream with no answer. A watched crawl
+  throws `JobError` if its job disappears.
+- **`ask()` and `webSearch()` do not follow a redirect to another origin**, since some
+  runtimes would send the token along. It is raised as `APIError`.
 
 ### Added
 
+- **Cancellation:** every call takes a `signal` (`AbortSignal`), in its options or as a new
+  last argument, and rejects at once with the signal's reason. Leaving an `ask()`, `jsonl`
+  or `crawl()` loop early, or calling `return()`, closes the connection.
+- `InvalidResponseError`, and the `allowNonPublicUrls` client option.
 - `dql()` / `dqlParallel()` option `searchArchive`, sent as the `searchArchive=1` query param.
 - DQL helpers: `quote`, `validateDate`, `validateLanguage`, `needsArchive`
   (`ARCHIVE_THRESHOLD_DAYS` = 150), `buildOrganizationQuery`, `buildPersonQuery`,
   `buildNewsQuery`.
 - `validatePublicUrl()`, the URL check `extract()` uses. It does no DNS lookup.
-- `redactSecrets()`. Errors thrown by the SDK are now scrubbed of the Diffbot token.
+- `redactSecrets()`. Errors thrown by the SDK are now scrubbed of the Diffbot token, also
+  where it is percent-encoded or JSON-escaped.
 
 ### Fixed
 
-- **`extract()` adds `https://` only to URLs with no scheme.** A bare host starting with
-  `http` (such as `httpbin.org`) was sent without one, and `HTTPS://...` got a second one.
-
+- **`https://` is added only to URLs with no scheme.** A bare host starting with `http`
+  (such as `httpbin.org`) was sent without one, and `HTTPS://...` got a second one.
+- `dqlParallel()` stops after a failure: it cancels the running queries and does not send
+  the rest.
+- Default crawl job names are unique. Two crawls started in the same second shared one.
+- `crawl()` sends an explicit `crawlDelay: 0`, `obeyRobots: false` or `useProxies: false`,
+  which it used to drop.
+- Error messages are capped at 500 characters and say when they were cut. `body` keeps the
+  full text.
+- An unreadable or undecodable credentials file counts as absent instead of throwing.
+- No request timer is left running after a call settles.
 - **`ask()` / `askJson()` no longer abort slow LLM streams after 30s.** The transport
   timeout also covers reading the streamed body, so long RAG answers failed with
   `TimeoutError`. Streams now get at least 120s (or the client timeout, if larger),

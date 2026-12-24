@@ -43,6 +43,19 @@ describe("resolveToken (node)", () => {
     expect(resolveToken()).toBe("");
   });
 
+  it("treats an unreadable, undecodable or blank credentials file as unset", () => {
+    delete process.env.DIFFBOT_API_TOKEN;
+    dir = mkdtempSync(join(tmpdir(), "diffbot-auth-"));
+    authConfig.credentialsPath = dir; // a directory: reading it fails
+    expect(resolveToken()).toBe("");
+    const path = join(dir, "credentials");
+    authConfig.credentialsPath = path;
+    writeFileSync(path, Buffer.concat([Buffer.from("DIFFBOT_API_TOKEN=abc"), Buffer.from([0xff, 0x0a])]));
+    expect(resolveToken()).toBe("");
+    writeFileSync(path, "DIFFBOT_API_TOKEN=  \n");
+    expect(resolveToken()).toBe("");
+  });
+
   it("defaults credentialsPath to ~/.diffbot/credentials", () => {
     expect(defaultCredentialsPath()).toContain(join(".diffbot", "credentials"));
   });

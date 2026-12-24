@@ -10,7 +10,9 @@ import { ValidationError } from "./errors.js";
 import { HttpClient, type FetchFn, type RetryPolicy } from "./http.js";
 
 export interface DiffbotClientOptions {
+  /** Surrounding whitespace is trimmed. A blank token or one with a control character throws `ValidationError`. */
   token: string;
+  /** Default request timeout in ms: a whole number of at least 1. Default 30000. */
   timeout?: number;
   /** `false` disables retries entirely; an object overrides individual defaults. */
   retry?: RetryPolicy | false;
@@ -36,7 +38,21 @@ export interface DiffbotClientOptions {
   dqlUrl?: string;
   /** @deprecated prefer `kgBase`; wins over it when set. */
   ontologyUrl?: string;
+  /**
+   * Accept page URLs whose host is not public (loopback, private and link-local addresses,
+   * `localhost`, `.internal`, ...) in `extract()` and `crawl()`, e.g. for a private Diffbot
+   * deployment. Never set this if page URLs can come from untrusted input. Default `false`.
+   */
+  allowNonPublicUrls?: boolean;
   fetch?: FetchFn;
+}
+
+/** Trims the token, or throws `ValidationError` without quoting it. */
+function checkToken(token: unknown): string {
+  const trimmed = typeof token === "string" ? token.trim() : "";
+  if (!trimmed) throw new ValidationError("token is required");
+  if (/\p{Cc}/u.test(trimmed)) throw new ValidationError("token must not contain control characters");
+  return trimmed;
 }
 
 export class DiffbotClient {
@@ -52,13 +68,14 @@ export class DiffbotClient {
   readonly nlpUrl: string;
   readonly dqlUrl: string;
   readonly ontologyUrl: string;
+  readonly allowNonPublicUrls: boolean;
   readonly http: HttpClient;
 
   constructor(options: DiffbotClientOptions) {
-    if (!options.token) {
-      throw new ValidationError("token is required");
-    }
-    this.token = options.token;
+    this.token = checkToken(options.token);
+    // Keeps the token out of `util.inspect(client)` and `JSON.stringify(client)`.
+    Object.defineProperty(this, "token", { enumerable: false });
+    this.allowNonPublicUrls = options.allowNonPublicUrls === true;
 
     this.apiBase = options.apiBase ?? API_BASE;
     this.kgBase = options.kgBase ?? KG_BASE;

@@ -1,6 +1,9 @@
 import { headersToRecord } from "./decode.js";
-import { APIError, AuthError, NotFoundError, RateLimitError } from "./errors.js";
+import { APIError, AuthError, InvalidResponseError, NotFoundError, RateLimitError } from "./errors.js";
+import { attachExchange, Exchange, sleep, type AbortSignals } from "./exchange.js";
 import { redactSecrets, scrubError } from "./redact.js";
+import { readText } from "./response.js";
+import { checkDelay, checkNumber, checkTimeout } from "./validate.js";
 
 export type FetchFn = typeof fetch;
 
@@ -11,8 +14,8 @@ export type QueryParams = Record<string, QueryParamValue | readonly QueryParamVa
  * Retry policy for transient failures (429, 5xx, connection errors). `maxAttempts`
  * counts the initial try, so `3` means up to 2 retries. Disable per client with
  * `retry: false` on `DiffbotClientOptions`; disable per call with `retryable: false`
- * on a handler's options — required for GET-shaped mutations (e.g. `crawl?delete=1`)
- * that must never be retried blindly.
+ * on a request. Requests that change something at Diffbot (crawl create and delete) are
+ * always sent at most once, whatever this policy says.
  *
  * `maxDelayMs` caps the exponential backoff and is also the ceiling for a server's
  * `Retry-After`: if a 429/5xx asks for a longer wait (seconds or HTTP-date form), the
@@ -42,6 +45,9 @@ export const DEFAULT_RETRY_POLICY: Required<RetryPolicy> = {
 };
 
 function resolveRetryPolicy(policy: RetryPolicy): ResolvedRetryPolicy {
+  checkNumber("retry.maxAttempts", policy.maxAttempts, { min: 1, integer: true });
+  checkDelay("retry.baseDelayMs", policy.baseDelayMs);
+  checkDelay("retry.maxDelayMs", policy.maxDelayMs);
   return {
     maxAttempts: policy.maxAttempts ?? DEFAULT_RETRY_POLICY.maxAttempts,
     baseDelayMs: policy.baseDelayMs ?? DEFAULT_RETRY_POLICY.baseDelayMs,
@@ -54,14 +60,17 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+/** The three HTTP date forms. `Date.parse` alone also reads a date into text such as "try 5". */
+const HTTP_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? .*\d{2}:\d{2}:\d{2}/;
+
 /** Parses `Retry-After` as seconds or an HTTP date into a non-negative delay (ms). */
 function parseRetryAfterMs(retryAfter: string | null): number | undefined {
-  if (!retryAfter) return undefined;
-  const seconds = Number(retryAfter);
-  if (Number.isFinite(seconds)) {
-    return Math.max(0, seconds * 1000);
-  }
-  const dateMs = Date.parse(retryAfter);
+  const value = retryAfter?.trim();
+  if (!value) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(value)) return Math.ceil(Number(value) * 1000);
+  if (!HTTP_DATE.test(value)) return undefined;
+  // The asctime form has no zone; HTTP dates are always GMT.
+  const dateMs = Date.parse(value.endsWith("GMT") ? value : `${value} GMT`);
   if (!Number.isNaN(dateMs)) {
     return Math.max(0, dateMs - Date.now());
   }
@@ -82,10 +91,6 @@ function computeDelayMs(attempt: number, retryAfter: string | null, policy: Reso
   return policy.jitter ? exponential * (0.5 + Math.random() * 0.5) : exponential;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export interface HttpRequestOptions {
   params?: QueryParams;
   headers?: Record<string, string>;
@@ -97,9 +102,29 @@ export interface HttpRequestOptions {
   redirect?: "follow" | "error" | "manual";
   /** Overrides the client's default timeout for this call only. */
   timeout?: number;
+  /**
+   * Cancels the call: it rejects with the signal's reason at once, without waiting for the
+   * server, and is not retried. Also covers reading the body. Any of several may abort.
+   */
+  signal?: AbortSignal | AbortSignals;
   /** Set `false` to opt a call out of retries, e.g. a GET-shaped mutation. Default `true`. */
   retryable?: boolean;
 }
+
+/** Options every SDK call accepts. */
+export interface CallOptions {
+  /** Cancels the call, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
+}
+
+/**
+ * For requests that change something at Diffbot. They must be sent at most once, so they are
+ * neither retried nor re-sent to a redirect target; a redirect is raised as `APIError`.
+ */
+export const SEND_ONCE = { retryable: false, redirect: "manual" } as const satisfies HttpRequestOptions;
+
+const REDIRECT_STATUSES: readonly number[] = [301, 302, 303, 307, 308];
+const MAX_REDIRECTS = 20;
 
 function buildUrl(url: string, params?: QueryParams): URL {
   const parsed = new URL(url);
@@ -125,6 +150,22 @@ function resolveContentType(options: HttpRequestOptions, headers: Headers): stri
   return undefined;
 }
 
+/** Closes the connection of a response that nobody will read. */
+function discard(response: Response): void {
+  response.body?.cancel().catch(() => undefined);
+}
+
+function sameOriginRedirect(response: Response, from: string): string | undefined {
+  const location = response.headers.get("location");
+  if (!REDIRECT_STATUSES.includes(response.status) || location === null) return undefined;
+  try {
+    const target = new URL(location, from);
+    return target.origin === new URL(from).origin ? target.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class HttpClient {
   private closed = false;
   private readonly retryPolicy: ResolvedRetryPolicy | null;
@@ -137,7 +178,10 @@ export class HttpClient {
     /** Scrubbed from anything `request()` throws. */
     private readonly token?: string,
   ) {
+    checkTimeout("timeout", timeoutMs);
     this.retryPolicy = retry === false ? null : resolveRetryPolicy(retry);
+    // Keeps the token out of `util.inspect(client)` and `JSON.stringify(client)`.
+    Object.defineProperty(this, "token", { enumerable: false });
   }
 
   /** The client-level request timeout (ms), used when a call does not set its own. */
@@ -158,18 +202,27 @@ export class HttpClient {
   }
 
   async request(url: string, options: HttpRequestOptions & { method?: string } = {}): Promise<Response> {
+    const { signal } = options;
+    const signals: AbortSignals = signal === undefined ? [] : "aborted" in signal ? [signal] : signal;
     try {
-      return await this.send(url, options);
+      return await this.send(url, options, signals);
     } catch (error) {
+      // The caller's own abort reason is passed through as it is.
+      if (signals.some((signal) => signal?.aborted)) throw error;
       // Header validation and `fetch` implementations can quote the header or URL.
       throw scrubError(error, this.token);
     }
   }
 
-  private async send(url: string, options: HttpRequestOptions & { method?: string }): Promise<Response> {
+  private async send(
+    url: string,
+    options: HttpRequestOptions & { method?: string },
+    signals: AbortSignals,
+  ): Promise<Response> {
     if (this.closed) {
       throw new Error("HTTP client is closed");
     }
+    checkTimeout("timeout", options.timeout);
 
     const parsed = buildUrl(url, options.params);
     const headers = new Headers(options.headers);
@@ -194,15 +247,15 @@ export class HttpClient {
     const maxAttempts = policy ? policy.maxAttempts : 1;
 
     for (let attempt = 1; ; attempt++) {
+      const exchange = new Exchange(timeoutMs, signals, this.token);
       let response: Response;
       try {
-        response = await this.fetchFn(parsed.toString(), {
-          ...init,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+        response = await this.exchangeOnce(parsed.toString(), init, exchange);
       } catch (error) {
+        exchange.finish();
         if (policy && attempt < maxAttempts) {
-          await sleep(computeDelayMs(attempt, null, policy) ?? 0);
+          // Rejects at once if it was the caller who aborted.
+          await sleep(computeDelayMs(attempt, null, policy) ?? 0, signals);
           continue;
         }
         throw error;
@@ -212,14 +265,55 @@ export class HttpClient {
         const delayMs = computeDelayMs(attempt, response.headers.get("retry-after"), policy);
         // Retry-After beyond maxDelayMs: don't sleep or retry; the caller raises
         // RateLimitError/APIError from this response with the header intact.
-        if (delayMs === null) return response;
-        // Release the discarded attempt's connection; an unread body pins it in undici.
-        await response.body?.cancel().catch(() => undefined);
-        await sleep(delayMs);
-        continue;
+        if (delayMs !== null) {
+          // Release the discarded attempt's connection; an unread body pins it in undici.
+          discard(response);
+          exchange.finish();
+          await sleep(delayMs, signals);
+          continue;
+        }
       }
 
+      attachExchange(response, exchange);
       return response;
+    }
+  }
+
+  /** One attempt. `fetch` follows redirects itself, except for a request with a Bearer token. */
+  private async exchangeOnce(url: string, init: RequestInit, exchange: Exchange): Promise<Response> {
+    const fetchOnce = async (target: string, request: RequestInit): Promise<Response> => {
+      if (exchange.signal.aborted) throw exchange.signal.reason;
+      // Called as a plain function: a native `fetch` rejects a foreign `this`.
+      const { fetchFn } = this;
+      const pending = (async () => fetchFn(target, { ...request, signal: exchange.signal }))();
+      try {
+        return await exchange.race(pending);
+      } catch (error) {
+        // A `fetch` that ignores the signal may still answer; nobody is left to read it.
+        pending.then(discard, () => undefined);
+        throw error;
+      }
+    };
+
+    if (init.redirect !== undefined || !new Headers(init.headers).has("authorization")) {
+      return fetchOnce(url, init);
+    }
+    // Some runtimes forward `Authorization` to another origin on a redirect, so follow only
+    // redirects within the origin here. Any other one is raised as an `APIError`.
+    let target = url;
+    let request: RequestInit = { ...init, redirect: "manual" };
+    for (let redirects = 0; ; redirects++) {
+      const response = await fetchOnce(target, request);
+      const next = redirects < MAX_REDIRECTS ? sameOriginRedirect(response, target) : undefined;
+      if (next === undefined) return response;
+      discard(response);
+      target = next;
+      const { status } = response;
+      if (status === 303 || (status < 303 && request.method === "POST")) {
+        const withoutBody = new Headers(request.headers);
+        withoutBody.delete("content-type");
+        request = { ...request, method: "GET", headers: withoutBody, body: undefined };
+      }
     }
   }
 
@@ -253,9 +347,18 @@ export function raiseForStatus(response: Response, bodyText?: string, token?: st
   throw new APIError(status, body, headers);
 }
 
-/** Reads the body as text and raises when the response is not ok; a no-op on success. */
+/**
+ * Reads the body as text and raises when the response is not ok; a no-op on success. The
+ * status decides the error, so it is raised even if the body cannot be read.
+ */
 export async function ensureOk(response: Response, token: string): Promise<void> {
   if (response.ok) return;
-  const body = await response.text();
+  let body = "";
+  try {
+    body = await readText(response);
+  } catch (error) {
+    // A timeout or the caller's abort; see Exchange.bodyError.
+    if (!(error instanceof InvalidResponseError)) throw error;
+  }
   raiseForStatus(response, body, token);
 }

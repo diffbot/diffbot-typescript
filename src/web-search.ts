@@ -1,8 +1,9 @@
 import type { DiffbotClient } from "./client.js";
-import { parseJsonText, readText } from "./decode.js";
 import { ValidationError } from "./errors.js";
-import { ensureOk } from "./http.js";
+import { ensureOk, type CallOptions } from "./http.js";
+import { readObject } from "./response.js";
 import type { WebSearchResponse } from "./types/web-search.js";
+import { checkNumber } from "./validate.js";
 
 export type { WebSearchResponse, WebSearchResult } from "./types/web-search.js";
 
@@ -16,8 +17,10 @@ function isSnippetLength(value: string): value is SnippetLength {
   return lengths.includes(value);
 }
 
-export interface WebSearchOptions {
+export interface WebSearchOptions extends CallOptions {
+  /** A whole number of at least 1. */
   numResults?: number;
+  /** A whole number of at least 1. */
   maxTokens?: number;
   /**
    * `short` keeps a result to ~1-1.5 KB; `long` is the API default; `full` returns the
@@ -43,6 +46,8 @@ export async function webSearch(
   if (texts.length < 1 || texts.length > WEB_SEARCH_MAX_TEXTS) {
     throw new ValidationError(`webSearch text must have 1-${WEB_SEARCH_MAX_TEXTS.toString()} values; got ${texts.length.toString()}`);
   }
+  checkNumber("numResults", options.numResults, { min: 1, integer: true });
+  checkNumber("maxTokens", options.maxTokens, { min: 1, integer: true });
   const headers = { Authorization: `Bearer ${client.token}` };
   const params: Record<string, string | number | readonly string[]> = {
     text: typeof text === "string" ? text : [...texts],
@@ -60,7 +65,7 @@ export async function webSearch(
     if (length === "full") params.rerank = "none";
   }
 
-  const response = await client.http.get(client.webSearchUrl, { headers, params });
+  const response = await client.http.get(client.webSearchUrl, { headers, params, signal: options.signal });
   await ensureOk(response, client.token);
-  return parseJsonText<WebSearchResponse>(await readText(response));
+  return readObject<WebSearchResponse>(response, client.token);
 }

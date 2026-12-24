@@ -9,8 +9,7 @@ import { ValidationError } from "./errors.js";
 export const ARCHIVE_THRESHOLD_DAYS = 150;
 
 const MS_PER_DAY = 86_400_000;
-// eslint-disable-next-line no-control-regex -- matching control characters is the point
-const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
+const CONTROL_CHARS = /\p{Cc}/u;
 
 /**
  * Return `value`, trimmed, as a DQL string literal. Throws `ValidationError` for empty
@@ -111,6 +110,10 @@ function rangeClauses(field: string, min: number | undefined, max: number | unde
     // Number.isFinite also rejects a string from an untyped caller, which would be injected raw.
     if (bound !== undefined && !Number.isFinite(bound)) {
       throw new ValidationError(`bounds for ${field} must be finite numbers`);
+    }
+    // DQL has no exponent form, which is how JavaScript writes 1e21 and 1e-7.
+    if (bound !== undefined && String(bound).includes("e")) {
+      throw new ValidationError(`bounds for ${field} are too large or too small to write as a plain decimal`);
     }
   }
   if (min !== undefined && max !== undefined && min > max) {

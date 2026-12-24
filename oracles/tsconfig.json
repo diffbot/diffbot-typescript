@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "noUncheckedIndexedAccess": true,
+    "paths": {
+      "@diffbot/typescript": ["../src/index.ts"],
+      "@diffbot/typescript/node": ["../src/node/index.ts"]
+    }
+  },
+  "include": ["laws/**/*", "support/**/*", "vitest.config.ts"]
+}

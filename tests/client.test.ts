@@ -1,5 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { DiffbotClient } from "../src/index.js";
+import { DiffbotClient, ValidationError } from "../src/index.js";
+
+describe("DiffbotClient options", () => {
+  it.each(["", "   ", "\t\n"])("rejects the blank token %j", (token) => {
+    expect(() => new DiffbotClient({ token })).toThrow(ValidationError);
+  });
+
+  it("trims the token", () => {
+    expect(new DiffbotClient({ token: " abc\n" }).token).toBe("abc");
+  });
+
+  it.each([
+    { timeout: 0 },
+    { timeout: Number.NaN },
+    { timeout: Infinity },
+    { timeout: 2 ** 31 },
+    { retry: { maxAttempts: 0 } },
+    { retry: { maxAttempts: 1.5 } },
+    { retry: { baseDelayMs: -1 } },
+    { retry: { maxDelayMs: Infinity } },
+  ])("rejects %j", (options) => {
+    expect(() => new DiffbotClient({ token: "t", ...options })).toThrow(ValidationError);
+  });
+});
 
 describe("DiffbotClient per-host bases", () => {
   it("defaults every endpoint to the public hosts", () => {

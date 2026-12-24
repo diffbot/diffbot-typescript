@@ -176,3 +176,13 @@ describe("buildNewsQuery", () => {
     expect(() => buildNewsQuery(filters)).toThrow(ValidationError);
   });
 });
+
+describe("values with no safe DQL form", () => {
+  it.each([1e21, -1e21, 1e-7, Number.NaN, Infinity])("rejects the bound %d", (minRevenue) => {
+    expect(() => buildOrganizationQuery({ minRevenue })).toThrow(ValidationError);
+  });
+
+  it("rejects a C1 control character", () => {
+    expect(() => quote("a\u0085b")).toThrow(ValidationError);
+  });
+});
