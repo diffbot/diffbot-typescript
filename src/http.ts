@@ -1,5 +1,6 @@
 import { headersToRecord } from "./decode.js";
 import { APIError, AuthError, NotFoundError, RateLimitError } from "./errors.js";
+import { redactSecrets, scrubError } from "./redact.js";
 
 export type FetchFn = typeof fetch;
 
@@ -133,6 +134,8 @@ export class HttpClient {
     private readonly timeoutMs: number,
     readonly userAgent: string,
     retry: RetryPolicy | false = {},
+    /** Scrubbed from anything `request()` throws. */
+    private readonly token?: string,
   ) {
     this.retryPolicy = retry === false ? null : resolveRetryPolicy(retry);
   }
@@ -155,6 +158,15 @@ export class HttpClient {
   }
 
   async request(url: string, options: HttpRequestOptions & { method?: string } = {}): Promise<Response> {
+    try {
+      return await this.send(url, options);
+    } catch (error) {
+      // Header validation and `fetch` implementations can quote the header or URL.
+      throw scrubError(error, this.token);
+    }
+  }
+
+  private async send(url: string, options: HttpRequestOptions & { method?: string }): Promise<Response> {
     if (this.closed) {
       throw new Error("HTTP client is closed");
     }
@@ -221,13 +233,14 @@ export class HttpClient {
   }
 }
 
-export function raiseForStatus(response: Response, bodyText?: string): void {
+export function raiseForStatus(response: Response, bodyText?: string, token?: string): void {
   if (response.ok) {
     return;
   }
   const status = response.status;
-  const body = bodyText ?? "";
-  const headers = headersToRecord(response.headers);
+  // Scrubbed here for the literal token; the error classes only know the generic patterns.
+  const body = redactSecrets(bodyText ?? "", token);
+  const headers = headersToRecord(response.headers, token);
   if (status === 401 || status === 403) {
     throw new AuthError(status, body, headers);
   }
@@ -235,14 +248,14 @@ export function raiseForStatus(response: Response, bodyText?: string): void {
     throw new NotFoundError(status, body, headers);
   }
   if (status === 429) {
-    throw new RateLimitError(status, body, response.headers.get("retry-after"), headers);
+    throw new RateLimitError(status, body, headers["retry-after"], headers);
   }
   throw new APIError(status, body, headers);
 }
 
 /** Reads the body as text and raises when the response is not ok; a no-op on success. */
-export async function ensureOk(response: Response): Promise<void> {
+export async function ensureOk(response: Response, token: string): Promise<void> {
   if (response.ok) return;
   const body = await response.text();
-  raiseForStatus(response, body);
+  raiseForStatus(response, body, token);
 }

@@ -209,7 +209,7 @@ export async function* ask(
 
   const timeout = options.timeout ?? Math.max(client.http.defaultTimeout, ASK_TIMEOUT);
   const response = await client.http.post(client.llmUrl, { headers, json: payload, timeout });
-  await ensureOk(response);
+  await ensureOk(response, client.token);
 
   if (response.body) {
     for await (const line of linesFromStream(response.body)) {

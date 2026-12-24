@@ -6,7 +6,29 @@ All notable changes to `@diffbot/typescript` are documented here. The format fol
 
 ## [Unreleased]
 
+### ⚠ Breaking changes
+
+- **`extract()` validates the page URL by default** and throws `ValidationError`, without
+  sending a request, for non-http(s) schemes, embedded credentials, control characters,
+  backslashes before the query string, and loopback, private, link-local, CGNAT,
+  reserved or metadata hosts (including `localhost`, `.local`, `.internal`). Pass
+  `{ allowUnsafeUrl: true }` to skip the check.
+- **`dql()` throws `ValidationError` for `extra: { searchArchive }`.** Use the named
+  `searchArchive` option.
+
+### Added
+
+- `dql()` / `dqlParallel()` option `searchArchive`, sent as the `searchArchive=1` query param.
+- DQL helpers: `quote`, `validateDate`, `validateLanguage`, `needsArchive`
+  (`ARCHIVE_THRESHOLD_DAYS` = 150), `buildOrganizationQuery`, `buildPersonQuery`,
+  `buildNewsQuery`.
+- `validatePublicUrl()`, the URL check `extract()` uses. It does no DNS lookup.
+- `redactSecrets()`. Errors thrown by the SDK are now scrubbed of the Diffbot token.
+
 ### Fixed
+
+- **`extract()` adds `https://` only to URLs with no scheme.** A bare host starting with
+  `http` (such as `httpbin.org`) was sent without one, and `HTTPS://...` got a second one.
 
 - **`ask()` / `askJson()` no longer abort slow LLM streams after 30s.** The transport
   timeout also covers reading the streamed body, so long RAG answers failed with

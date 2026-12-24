@@ -4,11 +4,13 @@
  * calling `JSON.parse` or casting directly, so a lint rule can enforce that split.
  */
 import type { JsonObject } from "./json.js";
+import { redactSecrets } from "./redact.js";
 
-export function headersToRecord(headers: Headers): Record<string, string> {
+/** Response headers for an error object, with any echoed token scrubbed. */
+export function headersToRecord(headers: Headers, token?: string): Record<string, string> {
   const record: Record<string, string> = {};
   headers.forEach((value, key) => {
-    record[key] = value;
+    record[key] = redactSecrets(value, token);
   });
   return record;
 }

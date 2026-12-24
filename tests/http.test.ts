@@ -221,7 +221,7 @@ describe("HttpClient Retry-After ceiling (maxDelayMs)", () => {
     expect(state.calls).toBe(1);
     expect(response.status).toBe(status);
     expect(vi.getTimerCount()).toBe(0);
-    const error = await ensureOk(response).then(
+    const error = await ensureOk(response, "test-token").then(
       () => undefined,
       (e: unknown) => e,
     );

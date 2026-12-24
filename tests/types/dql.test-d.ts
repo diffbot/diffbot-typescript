@@ -71,6 +71,7 @@ describe("dql() public contract is unchanged by the GET -> POST switch", () => {
       | "nonCanonicalFacts"
       | "noDedupArticles"
       | "cluster"
+      | "searchArchive"
     >();
     expectTypeOf<"dqlPost" extends keyof typeof publicApi ? true : false>().toEqualTypeOf<false>();
   });

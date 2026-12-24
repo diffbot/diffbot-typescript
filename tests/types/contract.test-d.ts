@@ -23,11 +23,12 @@ import type { operations as ExtractOps } from "../../src/generated/extract.js";
  * Contract: for every in-scope operation, the option keys the SDK names, plus an explicit
  * INTENTIONALLY_UNNAMED list, must equal the parameter keys in the vendored spec. A param
  * added to a spec (after `pnpm gen:types`) fails here until it is named or consciously
- * allow-listed; a name that is not in the spec fails too. `extra` is not a wire key.
+ * allow-listed; a name that is not in the spec fails too. `extra` is not a wire key, and
+ * neither is `allowUnsafeUrl` (client-side only).
  *
  */
 
-type Named<O> = Exclude<keyof O & string, "extra">;
+type Named<O> = Exclude<keyof O & string, "extra" | "allowUnsafeUrl">;
 type SpecKeys<Q> = keyof NonNullable<Q> & string;
 
 // Cut or positional parameters. Why each is not a named option:
@@ -40,7 +41,8 @@ type ExtractUnnamed = "url" | "callback" | "proxy" | "proxyAuth";
 //   query    positional argument of dql()
 //   report   DQL coverage reports are out of scope (plan §2); reachable via `extra`
 //   view     same as report
-// `raw` is SDK-only (not on the wire) and is excluded below.
+// `raw` is SDK-only (not on the wire) and is excluded below, as is `searchArchive`: it is a
+// query-string param that the vendored spec does not list.
 type DqlUnnamed = "query" | "report" | "view";
 
 describe("spec <-> named option contract", () => {
@@ -99,7 +101,7 @@ describe("spec <-> named option contract", () => {
   });
 
   it("dql", () => {
-    expectTypeOf<Named<Omit<DqlOptions, "raw">> | DqlUnnamed>().toEqualTypeOf<
+    expectTypeOf<Named<Omit<DqlOptions, "raw" | "searchArchive">> | DqlUnnamed>().toEqualTypeOf<
       keyof DqlComponents["schemas"]["DqlPostRequest"] & string
     >();
   });

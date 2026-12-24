@@ -82,6 +82,7 @@ export class DiffbotClient {
       options.timeout ?? DEFAULT_TIMEOUT,
       `diffbot-typescript/${VERSION}`,
       options.retry ?? {},
+      this.token,
     );
   }
 
