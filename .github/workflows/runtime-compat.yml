@@ -1,0 +1,100 @@
+name: Runtime compatibility
+
+# Builds the package once, then runs the same offline smoke test (tests/runtime/smoke.ts)
+# against that build on every non-Node runtime. No network calls to Diffbot, no secrets.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and check for node builtins
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `postbuild` bundles the root entry and fails on any node builtin
+      # (scripts/assert-no-node-builtins.mjs).
+      - run: pnpm build
+      # Baseline: a failure here is a broken smoke test or SDK, not a runtime difference.
+      - run: node tests/runtime/run.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  bun:
+    name: bun
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun tests/runtime/run.mjs
+
+  deno:
+    name: deno
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      # No --allow-* flags: the root entry must not need any permission.
+      - run: deno run --no-prompt tests/runtime/run.mjs
+
+  workerd:
+    name: cloudflare workers (workerd)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: fixtures/worker/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: fixtures/worker
+      - run: pnpm test:smoke
+        working-directory: fixtures/worker
