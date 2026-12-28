@@ -1,32 +1,42 @@
 #!/usr/bin/env node
-// Fails the build if the core entry (dist/index.js, dist/index.cjs) references
-// a node builtin. `platform: "neutral"` in tsup.config.ts should make this
-// structurally impossible, but this catches the bare-specifier case (e.g.
-// esbuild stripping "node:fs" to "fs") that a prefix-only check would miss.
+// Fails the build if the core entry (dist/index.js, dist/index.cjs) reaches a Node builtin.
+// Bundles each file the way a browser or Workers bundler would and rejects every import of a
+// builtin, with or without the "node:" prefix, however it is written (import, export from,
+// import(), require()). tsup does not catch this itself: it turns "node:os" into "os", leaves
+// it external and reports success.
 
-import { readFileSync } from "node:fs";
-
-const FORBIDDEN = /(?:from|require\()\s*["'](?:node:)?(fs|os|path|crypto|url|stream|async_hooks)(?:\/[^"']*)?["']/g;
+import { isBuiltin } from "node:module";
+import { build } from "esbuild";
 
 const files = ["dist/index.js", "dist/index.cjs"];
-let failed = false;
+const found = new Set();
 
 for (const file of files) {
-  const text = readFileSync(file, "utf8");
-  const matches = [...text.matchAll(FORBIDDEN)];
-  if (matches.length > 0) {
-    failed = true;
-    console.error(`✘ ${file} references node builtins:`);
-    for (const match of matches) {
-      console.error(`  ${match[0]}`);
-    }
-  }
+  await build({
+    entryPoints: [file],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+    logLevel: "error",
+    plugins: [
+      {
+        name: "find-node-builtins",
+        setup({ onResolve }) {
+          onResolve({ filter: /.*/ }, ({ path, kind }) => {
+            if (kind === "entry-point" || !(path.startsWith("node:") || isBuiltin(path))) return undefined;
+            found.add(`${file}: ${path} (${kind})`);
+            return { path, external: true };
+          });
+        },
+      },
+    ],
+  });
 }
 
-if (failed) {
-  console.error(
-    "\nThe core entry must stay runtime-neutral. Node-only code belongs in src/node/**.",
-  );
+if (found.size > 0) {
+  console.error(`✘ the core entry references node builtins:\n  ${[...found].join("\n  ")}`);
+  console.error("\nThe core entry must stay runtime-neutral. Node-only code belongs in src/node/**.");
   process.exit(1);
 }
 

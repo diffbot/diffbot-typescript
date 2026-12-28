@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "wrangler deploy --dry-run --outdir .wrangler-build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:smoke": "node smoke/run.mjs"
   },
   "dependencies": {
     "@diffbot/typescript": "link:../.."
