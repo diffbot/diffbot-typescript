@@ -27,7 +27,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "build": "tsup",
@@ -37,8 +37,9 @@
     "test:live": "vitest run --config vitest.live.config.ts",
     "test:coverage": "vitest run --coverage --coverage.include='src/**'",
     "test:types": "vitest run --typecheck",
+    "test:oracles": "vitest run --config vitest.oracles.config.ts",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p oracles",
     "postbuild": "node scripts/assert-no-node-builtins.mjs",
     "gen:types": "node scripts/gen-types.mjs"
   },
@@ -67,13 +68,15 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tanstack/oracles": "0.0.11",
     "@types/node": "^22.15.21",
-    "@vitest/coverage-v8": "^3.2.6",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^10.14.0",
+    "fast-check": "^4.0.0",
     "openapi-typescript": "^7.13.0",
     "tsup": "^8.5.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.72.2",
-    "vitest": "^3.2.1"
+    "vitest": "^4.1.12"
   }
 }
