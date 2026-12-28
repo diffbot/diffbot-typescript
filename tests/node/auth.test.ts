@@ -17,6 +17,21 @@ describe("resolveToken (node)", () => {
     dir = undefined;
   });
 
+  it("reads env var before the credentials file", () => {
+    process.env.DIFFBOT_API_TOKEN = "env-token";
+    authConfig.credentialsPath = "/tmp/missing-diffbot-credentials";
+    expect(resolveToken()).toBe("env-token");
+  });
+
+  it("falls back to the credentials file", () => {
+    delete process.env.DIFFBOT_API_TOKEN;
+    dir = mkdtempSync(join(tmpdir(), "diffbot-auth-"));
+    const path = join(dir, "credentials");
+    writeFileSync(path, "DIFFBOT_API_TOKEN=file-token\n");
+    authConfig.credentialsPath = path;
+    expect(resolveToken()).toBe("file-token");
+  });
+
   it("returns empty when nothing resolves", () => {
     delete process.env.DIFFBOT_API_TOKEN;
     authConfig.credentialsPath = "/tmp/missing-diffbot-credentials";

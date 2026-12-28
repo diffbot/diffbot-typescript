@@ -109,6 +109,9 @@ describe("buildOrganizationQuery", () => {
     { name: "" },
     { minEmployees: 5, maxEmployees: 1 },
     { minRevenue: Number.NaN },
+    { minRevenue: 1e21 },
+    { minRevenue: -1e21 },
+    { maxRevenue: 1e-7 },
     { maxRevenue: Number.POSITIVE_INFINITY },
     { minEmployees: "1 type:Person" as unknown as number },
   ])("rejects %j", (filters) => {
