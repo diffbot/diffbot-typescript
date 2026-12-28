@@ -15,8 +15,13 @@ const BLOCKED_HOSTS: readonly string[] = [
   "metadata",
   "metadata.google",
   "instance-data",
+  "metadata.goog",
+  "metadata.tencentyun.com",
+  "metadata.packet.net",
+  "metadata.platformequinix.com",
+  "home.arpa",
 ];
-const BLOCKED_HOST_SUFFIXES: readonly string[] = [".localhost", ".local", ".internal"];
+const BLOCKED_HOST_SUFFIXES: readonly string[] = [".localhost", ".local", ".internal", ".home.arpa"];
 
 /** `[first address, prefix length]` of every IPv4 range that is not a public destination. */
 const BLOCKED_IPV4_RANGES: ReadonlyArray<readonly [string, number]> = [
@@ -24,6 +29,7 @@ const BLOCKED_IPV4_RANGES: ReadonlyArray<readonly [string, number]> = [
   ["10.0.0.0", 8], // private
   ["100.64.0.0", 10], // CGNAT (includes the 100.100.100.200 metadata address)
   ["127.0.0.0", 8], // loopback
+  ["168.63.129.16", 32], // Azure metadata
   ["169.254.0.0", 16], // link-local (includes 169.254.169.254 metadata)
   ["172.16.0.0", 12], // private
   ["192.0.0.0", 24], // IETF protocol assignments
@@ -119,7 +125,7 @@ function parsePageUrl(url: string): URL {
  * parsed. Throws `ValidationError` for whitespace, control characters, other schemes, embedded
  * credentials, and loopback, private, link-local, CGNAT, reserved or metadata hosts
  * (IP literals in any spelling `new URL()` normalizes, IPv4-mapped IPv6, `localhost`,
- * `.local`, `.internal`). The URL itself is never quoted back: it may hold a secret.
+ * `.local`, `.internal`, `.home.arpa`). The URL itself is never quoted back: it may hold a secret.
  */
 export function validatePublicUrl(url: string): URL {
   const parsed = parsePageUrl(url);

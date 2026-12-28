@@ -22,6 +22,7 @@ const ranges: ReadonlyArray<readonly [name: string, first: number, last: number]
   ["shared", ip(100, 64, 0, 0), ip(100, 127, 255, 255)],
   ["loopback", ip(127, 0, 0, 0), ip(127, 255, 255, 255)],
   ["link-local", ip(169, 254, 0, 0), ip(169, 254, 255, 255)],
+  ["Azure metadata", ip(168, 63, 129, 16), ip(168, 63, 129, 16)],
   ["private", ip(172, 16, 0, 0), ip(172, 31, 255, 255)],
   ["reserved for the IETF", ip(192, 0, 0, 0), ip(192, 0, 0, 255)],
   ["documentation", ip(192, 0, 2, 0), ip(192, 0, 2, 255)],
@@ -59,6 +60,16 @@ const named: Readonly<Record<string, boolean>> = {
   "printer.local": false,
   "db.INTERNAL": false,
   "metadata.google.internal.": false,
+  metadata: false,
+  "METADATA.": false,
+  "metadata.google": false,
+  "metadata.goog": false,
+  "instance-data": false,
+  "metadata.tencentyun.com": false,
+  "metadata.packet.net": false,
+  "metadata.platformequinix.com": false,
+  "home.arpa": false,
+  "router.home.arpa": false,
   "[::1]": false,
   "[::]": false,
   "[fe80::1]": false,
@@ -72,6 +83,11 @@ const named: Readonly<Record<string, boolean>> = {
   "notlocalhost.com": true,
   "internal.example.com": true,
   "mylocal": true,
+  "metadata.example.com": true,
+  "mymetadata.goog": true,
+  "tencentyun.com": true,
+  "myhome.arpa": true,
+  "home.arpa.example.com": true,
 };
 
 interface History {
@@ -93,7 +109,7 @@ oracleProperty<History, boolean>({
     authority:
       "LAW-05, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-05; Andrew Wessels (@shixish), 2026-12-24",
     limits:
-      "No DNS lookup is made, so a public name that resolves to a private address passes. Native IPv6 ranges are sampled by one address each. Single-label names other than localhost, such as a cloud's metadata alias, may be refused too.",
+      "No DNS lookup is made, so a public name that resolves to a private address passes. Native IPv6 ranges are sampled by one address each. Of the clouds' metadata host names, only the ones the law lists are refused.",
   },
   owns: ["../src/url.ts"],
   histories: {
