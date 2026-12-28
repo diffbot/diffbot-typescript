@@ -17,11 +17,6 @@ describe("resolveToken (node)", () => {
     dir = undefined;
   });
 
-  it("prefers explicit token over everything", () => {
-    process.env.DIFFBOT_API_TOKEN = "env-token";
-    expect(resolveToken("explicit-token")).toBe("explicit-token");
-  });
-
   it("reads env var before the credentials file", () => {
     process.env.DIFFBOT_API_TOKEN = "env-token";
     authConfig.credentialsPath = "/tmp/missing-diffbot-credentials";

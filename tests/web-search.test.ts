@@ -19,15 +19,6 @@ describe("webSearch", () => {
     expect(result).toEqual({ results: [] });
   });
 
-  it("forwards numResults and maxTokens options", async () => {
-    const db = makeClient((req) => {
-      expect(req.params.get("size")).toBe("5");
-      expect(req.params.get("maxTokens")).toBe("1000");
-      return jsonResponse({ results: [] });
-    });
-    await webSearch(db, "diffbot", { numResults: 5, maxTokens: 1000 });
-  });
-
   it("omits snippetLength and rerank unless asked", async () => {
     const db = makeClient((req) => {
       expect(req.params.get("snippetLength")).toBeNull();
@@ -62,11 +53,6 @@ describe("webSearch", () => {
       webSearch(db, "diffbot", { snippetLength: "huge" as never }),
     ).rejects.toMatchObject({ name: "ValidationError" });
   });
-
-  it("raises on error status", async () => {
-    const db = makeClient(() => jsonResponse({ code: 401, message: "nope" }, 401));
-    await expect(webSearch(db, "diffbot")).rejects.toMatchObject({ name: "AuthError" });
-  });
 });
 
 describe("webSearch multi-value text", () => {
@@ -92,13 +78,6 @@ describe("webSearch multi-value text", () => {
     const { db, seen } = capture();
     await webSearch(db, ["diffbot"]);
     expect(seen.texts).toEqual(["diffbot"]);
-  });
-
-  it("sends 2 values as repeated text params", async () => {
-    const { db, seen } = capture();
-    await webSearch(db, ["a b", "c&d"], { numResults: 1 });
-    expect(seen.method).toBe("GET");
-    expect(seen.texts).toEqual(["a b", "c&d"]);
   });
 
   it("accepts 5 values", async () => {

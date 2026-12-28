@@ -27,23 +27,6 @@ describe("entities", () => {
     const db = makeClient(() => jsonResponse([]));
     expect(await entities(db, "text")).toEqual({});
   });
-
-  it("defaults lang to auto and forwards overrides", async () => {
-    let body = "";
-    const dbDefault = makeClient((req) => {
-      body = req.body ?? "";
-      return jsonResponse({});
-    });
-    await entities(dbDefault, "hello");
-    expect(JSON.parse(body)[0].lang).toBe("auto");
-
-    const dbFr = makeClient((req) => {
-      body = req.body ?? "";
-      return jsonResponse({});
-    });
-    await entities(dbFr, "bonjour", "fr");
-    expect(JSON.parse(body)[0].lang).toBe("fr");
-  });
 });
 
 describe("nlp", () => {

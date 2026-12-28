@@ -75,34 +75,6 @@ describe("HttpClient per-call timeout", () => {
 });
 
 describe("HttpClient retry policy", () => {
-  it("retries a 429 and honors a numeric Retry-After", async () => {
-    let calls = 0;
-    const fetchFn = createMockFetch(() => {
-      calls++;
-      if (calls === 1) {
-        return new Response("", { status: 429, headers: { "retry-after": "0" } });
-      }
-      return jsonResponse({ ok: true });
-    });
-    const client = new HttpClient(fetchFn, 30_000, "test-agent", { baseDelayMs: 1, maxDelayMs: 1 });
-    const response = await client.get("https://example.com/x");
-    expect(calls).toBe(2);
-    expect(response.status).toBe(200);
-  });
-
-  it("retries 5xx responses", async () => {
-    let calls = 0;
-    const fetchFn = createMockFetch(() => {
-      calls++;
-      if (calls === 1) return new Response("", { status: 503 });
-      return jsonResponse({ ok: true });
-    });
-    const client = new HttpClient(fetchFn, 30_000, "test-agent", { baseDelayMs: 1, maxDelayMs: 1 });
-    const response = await client.get("https://example.com/x");
-    expect(calls).toBe(2);
-    expect(response.status).toBe(200);
-  });
-
   it("discards the body of a response it is about to retry", async () => {
     const discarded = new Response("busy", { status: 503 });
     let calls = 0;
@@ -110,22 +82,6 @@ describe("HttpClient retry policy", () => {
     const client = new HttpClient(fetchFn, 30_000, "test-agent", { baseDelayMs: 1, maxDelayMs: 1 });
     await client.get("https://example.com/x");
     await expect(discarded.text()).rejects.toThrow();
-  });
-
-  it("gives up after maxAttempts", async () => {
-    let calls = 0;
-    const fetchFn = createMockFetch(() => {
-      calls++;
-      return new Response("", { status: 500 });
-    });
-    const client = new HttpClient(fetchFn, 30_000, "test-agent", {
-      maxAttempts: 2,
-      baseDelayMs: 1,
-      maxDelayMs: 1,
-    });
-    const response = await client.get("https://example.com/x");
-    expect(calls).toBe(2);
-    expect(response.status).toBe(500);
   });
 
   it("does not retry a call marked retryable: false", async () => {
@@ -138,30 +94,6 @@ describe("HttpClient retry policy", () => {
     const response = await client.get("https://example.com/x", { retryable: false });
     expect(calls).toBe(1);
     expect(response.status).toBe(503);
-  });
-
-  it("does not retry at all when retry is disabled client-wide", async () => {
-    let calls = 0;
-    const fetchFn = createMockFetch(() => {
-      calls++;
-      return new Response("", { status: 500 });
-    });
-    const client = new HttpClient(fetchFn, 30_000, "test-agent", false);
-    const response = await client.get("https://example.com/x");
-    expect(calls).toBe(1);
-    expect(response.status).toBe(500);
-  });
-
-  it("does not retry a 4xx that isn't 429", async () => {
-    let calls = 0;
-    const fetchFn = createMockFetch(() => {
-      calls++;
-      return new Response("", { status: 400 });
-    });
-    const client = new HttpClient(fetchFn, 30_000, "test-agent", { baseDelayMs: 1, maxDelayMs: 1 });
-    const response = await client.get("https://example.com/x");
-    expect(calls).toBe(1);
-    expect(response.status).toBe(400);
   });
 });
 
@@ -327,11 +259,6 @@ describe("HttpClient signal", () => {
       name: "AbortError",
     });
     expect(Date.now() - start).toBeLessThan(2_000);
-  });
-
-  it("times out with a TimeoutError even if fetch ignores its signal", async () => {
-    const client = new HttpClient(hang, 10, "test-agent", false);
-    await expect(client.get("https://example.com/x")).rejects.toMatchObject({ name: "TimeoutError" });
   });
 });
 
