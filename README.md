@@ -8,7 +8,7 @@ TypeScript client library for [Diffbot](https://www.diffbot.com) APIs. This is a
 pnpm add @diffbot/typescript
 ```
 
-Requires Node.js 18+ (native `fetch`) to build and install. The main entry point itself
+Requires Node.js 22+ (native `fetch`) to build and install. The main entry point itself
 runs anywhere `fetch` exists, including Cloudflare Workers with no compatibility flags —
 see [Cloudflare Workers](#cloudflare-workers) below.
 
