@@ -83,6 +83,18 @@ const checks: Record<string, (sdk: SdkModule) => Promise<void> | void> = {
     same(sdk.resolveTokenFromEnv(undefined, { DIFFBOT_API_TOKEN: TOKEN }), TOKEN, "env object");
   },
 
+  "resolves no token where `process` does not exist"(sdk) {
+    // workerd has no `process` without nodejs_compat; hide it on the runtimes that do.
+    const original = Object.getOwnPropertyDescriptor(globalThis, "process");
+    if (original) Reflect.deleteProperty(globalThis, "process");
+    try {
+      same("process" in globalThis, false, "process is defined");
+      same(sdk.resolveTokenFromEnv(undefined, {}), "", "token");
+    } finally {
+      if (original) Object.defineProperty(globalThis, "process", original);
+    }
+  },
+
   async "builds DQL queries"(sdk) {
     same(sdk.quote('a "b" \\ c'), '"a \\"b\\" \\\\ c"', "quote");
     same(
