@@ -8,8 +8,8 @@ All notable changes to `@diffbot/typescript` are documented here. The format fol
 
 ### ⚠ Breaking changes
 
-- **Node.js 20 or newer is required** (`engines.node` is now `>=20`). Node 18 is
-  end-of-life and is no longer tested.
+- **Node.js 22 or newer is required** (`engines.node` is now `>=22`). Node 18 and 20 are
+  end-of-life and are no longer tested.
 - **Page URLs are validated by default**, in `extract()`, crawl seeds and the crawl
   `notifyWebhook`. `ValidationError` is thrown, without sending a request, for non-http(s)
   schemes, a missing host, embedded credentials, whitespace, control characters,

@@ -25,7 +25,7 @@ name: Release
 # base version's "## [1.2.0]" section.
 #
 # Repo-specific: package.json must also match src/constants.ts VERSION; gates run
-# on Node 20/22/24 plus the Cloudflare worker fixture. Live tests are deliberately
+# on Node 22/24/26 plus the Cloudflare worker fixture. Live tests are deliberately
 # NOT run here; see live-tests.yml.
 on:
   push:
@@ -122,7 +122,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        node-version: [20, 22, 24]
+        node-version: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
         with:
