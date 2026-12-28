@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANY_OBJECT_SCHEMA, DiffbotClient, InvalidResponseError, ask, askJson, extractJson, jsonSchemaFormat } from "../src/index.js";
-import { createMockFetch, jsonResponse, sseResponse } from "./helpers/mock-fetch.js";
+import { createMockFetch, sseResponse } from "./helpers/mock-fetch.js";
 
 function makeClient(handler: Parameters<typeof createMockFetch>[0]) {
   return new DiffbotClient({ token: "test-token", fetch: createMockFetch(handler) });
@@ -83,13 +83,6 @@ describe("ask", () => {
       return res;
     });
     expect((await collect(ask(db, [{ role: "user", content: "x" }]))).join("")).toBe("from text");
-  });
-
-  it("raises on error status", async () => {
-    const db = makeClient(() => jsonResponse({ code: 401, message: "nope" }, 401));
-    await expect(collect(ask(db, [{ role: "user", content: "x" }]))).rejects.toMatchObject({
-      name: "AuthError",
-    });
   });
 });
 

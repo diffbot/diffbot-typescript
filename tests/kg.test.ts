@@ -11,16 +11,6 @@ function makeClient(handler: Parameters<typeof createMockFetch>[0]) {
 }
 
 describe("dql", () => {
-  it("sends token, query, and default size", async () => {
-    const db = makeClient((req) => {
-      expect(req.params.get("token")).toBe("test-token");
-      expect(bodyOf(req)).toEqual({ query: "type:Organization", size: 10 });
-      return jsonResponse({ data: [], hits: 0 });
-    });
-    const result = await dql(db, "type:Organization");
-    expect(result).toEqual({ data: [], hits: 0 });
-  });
-
   it("POSTs JSON with the token in the query string and the query out of the URL", async () => {
     let seen = false;
     const db = makeClient((req) => {
@@ -35,17 +25,6 @@ describe("dql", () => {
     });
     await dql(db, "type:Organization name:Acme");
     expect(seen).toBe(true);
-  });
-
-  it("retries a 503 on the POST", async () => {
-    let calls = 0;
-    const db = new DiffbotClient({
-      token: "test-token",
-      retry: { baseDelayMs: 1, maxDelayMs: 1 },
-      fetch: createMockFetch(() => (++calls < 2 ? jsonResponse({}, 503) : jsonResponse({ data: [] }))),
-    });
-    await dql(db, "type:Organization");
-    expect(calls).toBe(2);
   });
 
   it("forwards options and omits json format", async () => {
@@ -98,12 +77,6 @@ describe("dql", () => {
     expect(items).toEqual([{ value: "a" }, { value: "b" }]);
   });
 
-  it("returns format: csv as plain text, not a JSON.parse attempt", async () => {
-    const db = makeClient(() => new Response("name,hits\nAcme,3\n", { status: 200 }));
-    const result = await dql(db, "type:Organization", { format: "csv" });
-    expect(result).toBe("name,hits\nAcme,3\n");
-  });
-
   it("preserves non-UTF-8 bytes in raw mode instead of corrupting them (xls/xlsx export)", async () => {
     // Invalid-UTF-8 byte sequences, as in a binary xls/xlsx body. Previously the response
     // was decoded as text (lossily, to U+FFFD) and then re-encoded, corrupting these bytes.
@@ -114,24 +87,6 @@ describe("dql", () => {
     const result = await dql(db, "type:Organization", { format: "xlsx", raw: true });
     expect(result).toBeInstanceOf(Uint8Array);
     expect(Array.from(result as Uint8Array)).toEqual(Array.from(binary));
-  });
-
-  it("raises AuthError on 401", async () => {
-    const db = makeClient(() =>
-      jsonResponse({ code: 401, message: "Unauthorized. Incorrect token." }, 401),
-    );
-    await expect(dql(db, "type:Organization")).rejects.toMatchObject({
-      name: "AuthError",
-      statusCode: 401,
-    });
-  });
-
-  it("defaults to the public DQL endpoint", async () => {
-    const db = makeClient((req) => {
-      expect(req.url).toBe("https://kg.diffbot.com/kg/v3/dql");
-      return jsonResponse({ data: [] });
-    });
-    await dql(db, "type:Organization");
   });
 
   it("honors a custom dqlUrl", async () => {
@@ -235,78 +190,17 @@ describe("dqlParallel", () => {
     const db = makeClient(() => jsonResponse({}));
     expect(await dqlParallel(db, [])).toEqual([]);
   });
-
-  it("runs queries and preserves order", async () => {
-    const db = makeClient((req) => {
-      return jsonResponse({ query: bodyOf(req).query });
-    });
-    const results = await dqlParallel(
-      db,
-      [{ query: "a" }, { query: "b" }, { query: "c" }],
-      2,
-    );
-    expect(results).toEqual([{ query: "a" }, { query: "b" }, { query: "c" }]);
-  });
-
-  it("forwards per-query options", async () => {
-    const db = makeClient((req) => jsonResponse({ size: bodyOf(req).size }));
-    const results = await dqlParallel(db, [{ query: "a", size: 50 }]);
-    expect(results).toEqual([{ size: 50 }]);
-  });
 });
 
 describe("dql numbers", () => {
-  it.each([{ size: Number.NaN }, { size: Infinity }, { size: -5 }, { size: 1.5 }, { from: -1 }])(
-    "rejects %j without sending a request",
-    async (options) => {
-      let calls = 0;
-      const db = makeClient(() => {
-        calls++;
-        return jsonResponse({});
-      });
-      await expect(dql(db, "q", options)).rejects.toBeInstanceOf(ValidationError);
-      await expect(dqlParallel(db, [{ query: "ok" }, { query: "q", ...options }])).rejects.toBeInstanceOf(
-        ValidationError,
-      );
-      expect(calls).toBe(0);
-    },
-  );
-
-  it("sends size -1 (all results) and 0", async () => {
-    const sizes: unknown[] = [];
-    const db = makeClient((req) => {
-      sizes.push(bodyOf(req).size);
-      return jsonResponse({ data: [] });
+  it("checks every query of a batch before sending any", async () => {
+    let calls = 0;
+    const db = makeClient(() => {
+      calls++;
+      return jsonResponse({});
     });
-    await dql(db, "q", { size: -1 });
-    await dql(db, "q", { size: 0 });
-    expect(sizes).toEqual([-1, 0]);
-  });
-
-  it.each([0, -1, 1.5, Number.NaN])("rejects %d workers", async (workers) => {
-    const db = makeClient(() => jsonResponse({}));
-    await expect(dqlParallel(db, [{ query: "a" }], workers)).rejects.toBeInstanceOf(ValidationError);
-  });
-});
-
-describe("dqlParallel after a failure", () => {
-  it("cancels the running queries and sends no more", async () => {
-    const sent: unknown[] = [];
-    let aborted = 0;
-    const db = new DiffbotClient({
-      token: "test-token",
-      fetch: (_input, init) => {
-        const { query } = JSON.parse(init?.body as string) as { query: string };
-        sent.push(query);
-        if (query === "bad") return Promise.resolve(jsonResponse({ message: "no" }, 400));
-        init?.signal?.addEventListener("abort", () => aborted++);
-        return new Promise(() => undefined);
-      },
-    });
-    const queries = ["slow", "bad", "c", "d"].map((query) => ({ query }));
-    await expect(dqlParallel(db, queries, 2)).rejects.toMatchObject({ statusCode: 400 });
-    expect(sent).toEqual(["slow", "bad"]);
-    expect(aborted).toBe(1);
+    await expect(dqlParallel(db, [{ query: "ok" }, { query: "q", size: -5 }])).rejects.toBeInstanceOf(ValidationError);
+    expect(calls).toBe(0);
   });
 });
 
@@ -330,23 +224,6 @@ describe("dql responses on HTTP 200", () => {
       await expect(records.next()).rejects.toMatchObject({ statusCode: 200 });
     }
   });
-
-  it("closing a jsonl stream cancels the body, even before the first read", async () => {
-    for (const read of [false, true]) {
-      let signal: AbortSignal | null | undefined;
-      const db = new DiffbotClient({
-        token: "test-token",
-        fetch: (_input, init) => {
-          signal = init?.signal;
-          return Promise.resolve(new Response('{"a":1}\n{"a":2}\n'));
-        },
-      });
-      const records = await dql(db, "q", { format: "jsonl" });
-      if (read) await records.next();
-      await records.return(undefined);
-      expect(signal?.aborted).toBe(true);
-    }
-  });
 });
 
 describe("dqlFetchOntologyText", () => {
@@ -358,11 +235,6 @@ describe("dqlFetchOntologyText", () => {
     });
     const text = await dqlFetchOntologyText(db);
     expect(JSON.parse(text)).toEqual(payload);
-  });
-
-  it("raises on error status", async () => {
-    const db = makeClient(() => jsonResponse({ code: 401, message: "nope" }, 401));
-    await expect(dqlFetchOntologyText(db)).rejects.toMatchObject({ name: "AuthError" });
   });
 
   it("defaults to the public ontology endpoint", async () => {

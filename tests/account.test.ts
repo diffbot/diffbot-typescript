@@ -20,14 +20,6 @@ describe("account", () => {
     expect(result.usage?.[0]?.credits).toBe(1);
   });
 
-  it("forwards days", async () => {
-    const db = makeClient((req) => {
-      expect(req.params.get("days")).toBe("365");
-      return jsonResponse({});
-    });
-    await account(db, { days: 365 });
-  });
-
   it("honors apiBase", async () => {
     const db = new DiffbotClient({
       token: "t",

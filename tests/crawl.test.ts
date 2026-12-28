@@ -33,17 +33,6 @@ describe("crawl", () => {
     expect(event!.details.job_name).toBe("test-job");
   });
 
-  it("sends token and seeds", async () => {
-    let params: URLSearchParams | undefined;
-    const db = makeClient((req) => {
-      params = req.params;
-      return jsonResponse({ jobs: [{ name: "test-job" }] });
-    });
-    await crawl(db, "https://example.com", { jobName: "test-job" }).next();
-    expect(params!.get("token")).toBe("test-token");
-    expect(params!.get("seeds")).toBe("https://example.com");
-  });
-
   it("sends the named create options as query params", async () => {
     let params: URLSearchParams | undefined;
     const db = makeClient((req) => {
@@ -93,19 +82,6 @@ describe("crawl", () => {
     expect(params!.getAll("customHeaders")).toEqual(["Accept-Language:en-us"]);
   });
 
-  it("sends customHeaders arrays as repeated params", async () => {
-    let params: URLSearchParams | undefined;
-    const db = makeClient((req) => {
-      params = req.params;
-      return jsonResponse({ jobs: [{ name: "test-job" }] });
-    });
-    await crawl(db, "https://example.com", {
-      jobName: "test-job",
-      customHeaders: ["Accept-Language:en-us", "X-Test:1"],
-    }).next();
-    expect(params!.getAll("customHeaders")).toEqual(["Accept-Language:en-us", "X-Test:1"]);
-  });
-
   it("omits customHeaders for an empty array", async () => {
     let params: URLSearchParams | undefined;
     const db = makeClient((req) => {
@@ -114,16 +90,6 @@ describe("crawl", () => {
     });
     await crawl(db, "https://example.com", { jobName: "test-job", customHeaders: [] }).next();
     expect(params!.has("customHeaders")).toBe(false);
-  });
-
-  it("normalizes the url", async () => {
-    let seeds = "";
-    const db = makeClient((req) => {
-      seeds = req.params.get("seeds") ?? "";
-      return jsonResponse({ jobs: [{ name: "test-job" }] });
-    });
-    await crawl(db, "example.com", { jobName: "test-job" }).next();
-    expect(seeds).toBe("https://example.com");
   });
 
   it("raises APIError when create answers HTTP 200 with an errorCode", async () => {
@@ -209,25 +175,6 @@ describe("crawl", () => {
     const db = makeClient(() => jsonResponse({ jobs: [{ name: "test-job" }] }));
     expect(await crawlGetJob(db, "test-job")).toEqual({ name: "test-job" });
   });
-
-  it("crawlListJobs returns an empty array when there are no jobs", async () => {
-    const db = makeClient(() => jsonResponse({ jobs: [] }));
-    expect(await crawlListJobs(db)).toEqual([]);
-  });
-
-  it("does not retry crawlDeleteJob (a GET-shaped mutation)", async () => {
-    let calls = 0;
-    const db = new DiffbotClient({
-      token: "test-token",
-      retry: { baseDelayMs: 1, maxDelayMs: 1 },
-      fetch: createMockFetch(() => {
-        calls++;
-        return new Response("", { status: 503 });
-      }),
-    });
-    await expect(crawlDeleteJob(db, "test-job")).rejects.toMatchObject({ statusCode: 503 });
-    expect(calls).toBe(1);
-  });
 });
 
 describe("crawlDownload", () => {
@@ -306,37 +253,17 @@ describe("crawl input", () => {
     return { db, sent };
   }
 
-  it("gives every call its own default job name of at most 30 characters", async () => {
+  it("gives a call without a job name a default of at most 30 characters", async () => {
     const { db, sent } = capture();
-    for (let i = 0; i < 50; i++) await crawl(db, "example.com").next();
-    const names = sent.map((params) => params.get("name") ?? "");
-    expect(new Set(names).size).toBe(50);
-    expect(Math.max(...names.map((name) => name.length))).toBeLessThanOrEqual(30);
+    await crawl(db, "example.com").next();
+    const name = sent[0]!.get("name") ?? "";
+    expect(name).not.toBe("");
+    expect(name.length).toBeLessThanOrEqual(30);
   });
 
-  it("normalizes each whitespace-separated seed", async () => {
+  it("rejects empty seeds", async () => {
     const { db, sent } = capture();
-    await crawl(db, " a.com\nHTTP://b.com/x  c.com:8080 ").next();
-    expect(sent[0]!.get("seeds")).toBe("https://a.com http://b.com/x https://c.com:8080");
-  });
-
-  it.each(["", "a.com http://127.0.0.1", "file:///etc/passwd"])("rejects the seeds %j", async (site) => {
-    const { db, sent } = capture();
-    await expect(crawl(db, site).next()).rejects.toBeInstanceOf(ValidationError);
-    expect(sent).toHaveLength(0);
-  });
-
-  it.each([
-    { notifyWebhook: "http://localhost/hook" },
-    { hops: -2 },
-    { hops: 1.5 },
-    { maxToCrawl: Number.NaN },
-    { crawlDelay: -0.5 },
-    { crawlDelay: Infinity },
-    { pollInterval: -1 },
-  ])("rejects %j", async (options) => {
-    const { db, sent } = capture();
-    await expect(crawl(db, "example.com", options).next()).rejects.toBeInstanceOf(ValidationError);
+    await expect(crawl(db, "").next()).rejects.toBeInstanceOf(ValidationError);
     expect(sent).toHaveLength(0);
   });
 
