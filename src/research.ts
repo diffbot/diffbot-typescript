@@ -74,7 +74,7 @@ function requestMessages(query: string, messages: ChatMessage[] | undefined): Ch
 
 const SOURCES_HEADING = /^\s*\*\*Sources:?\*\*:?\s*$/;
 /** `1. **[Title](https://example.com/page)** · example.com`; titles may hold brackets and URLs parentheses. */
-const SOURCE_ENTRY = /^ {0,3}(\d+)\.\s+(?:\*\*)?\[(.+)\]\((https?:\/\/\S+)\)(?:\*\*)?(?:\s*·\s*(\S+))?/;
+const SOURCE_ENTRY = /^ {0,3}(\d+)\.\s+(?:\*\*)?\[(.+?)\]\((https?:\/\/\S+)\)(?:\*\*)?(?:\s*·\s*(\S+))?/;
 
 /** The entries of the last `**Sources**` list in `answer`. The format is observed, not documented. */
 function parseSources(answer: string): ResearchSource[] {

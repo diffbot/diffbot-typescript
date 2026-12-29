@@ -199,6 +199,13 @@ describe("research sources", () => {
     ]);
   });
 
+  it("takes the first link of an entry whose note has another", async () => {
+    const entry = "1. **[A](https://a.example/x)** · a.example - see also [B](https://b.example)";
+    expect(await sourcesOf(`**Sources**\n\n${entry}`)).toEqual([
+      { index: 1, title: "A", url: "https://a.example/x", domain: "a.example" },
+    ]);
+  });
+
   it("uses the last list", async () => {
     const answer = "**Sources**\n\n1. [Old](https://old.example)\n\n**Sources**\n\n1. [New](https://new.example)";
     expect((await sourcesOf(answer)).map((source) => source.title)).toEqual(["New"]);
