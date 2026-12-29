@@ -29,15 +29,6 @@ export interface ResearchOptions extends CallOptions {
   timeout?: number;
 }
 
-/** One entry of the answer's Sources list. */
-export interface ResearchSource {
-  /** The number that the `[n]` markers in the answer refer to. */
-  index: number;
-  title: string;
-  url: string;
-  domain: string;
-}
-
 /** Token counts, when the server reports them. */
 export interface ResearchUsage extends JsonObject {
   prompt_tokens?: number;
@@ -46,10 +37,8 @@ export interface ResearchUsage extends JsonObject {
 }
 
 export interface ResearchResult {
-  /** The answer as Markdown, unchanged, with its `[n]` markers and Sources list. It is prose, not JSON. */
+  /** The answer as Markdown, exactly as the API returned it. It is prose, not JSON. */
   answer: string;
-  /** Parsed from the answer's Sources list on a best-effort basis; empty if it has none in the known format. */
-  sources: ResearchSource[];
   /** The agent's research trace, which is not part of the answer. */
   reasoning?: string;
   usage?: ResearchUsage;
@@ -70,26 +59,6 @@ function requestMessages(query: string, messages: ChatMessage[] | undefined): Ch
     throw new ValidationError("messages must be a non-empty array");
   }
   return messages;
-}
-
-const SOURCES_HEADING = /^\s*\*\*Sources:?\*\*:?\s*$/;
-/** `1. **[Title](https://example.com/page)** · example.com`; titles may hold brackets and URLs parentheses. */
-const SOURCE_ENTRY = /^ {0,3}(\d+)\.\s+(?:\*\*)?\[(.+?)\]\((https?:\/\/\S+)\)(?:\*\*)?(?:\s*·\s*(\S+))?/;
-
-/** The entries of the last `**Sources**` list in `answer`. The format is observed, not documented. */
-function parseSources(answer: string): ResearchSource[] {
-  let sources: ResearchSource[] | undefined;
-  for (const line of answer.split("\n")) {
-    if (SOURCES_HEADING.test(line)) {
-      sources = [];
-      continue;
-    }
-    const [, index, title, url, domain] = SOURCE_ENTRY.exec(line) ?? [];
-    if (index === undefined || title === undefined || url === undefined) continue;
-    const host = /^https?:\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
-    sources?.push({ index: Number(index), title, url, domain: domain ?? host });
-  }
-  return sources ?? [];
 }
 
 /** An error as this endpoint words it, `{ detail }`, sent as an event of an HTTP 200 stream. */
@@ -148,7 +117,7 @@ async function readResult(response: Response, token: string): Promise<ResearchRe
     if (finishReason === "stop") break;
   }
   if (!answer) throw invalidResponse(response, "the stream ended without an answer", "", token);
-  return { answer, sources: parseSources(answer), reasoning: reasoning || undefined, usage, finishReason, raw };
+  return { answer, reasoning: reasoning || undefined, usage, finishReason, raw };
 }
 
 /**

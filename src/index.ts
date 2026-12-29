@@ -33,7 +33,6 @@ export {
   research,
   type ResearchOptions,
   type ResearchResult,
-  type ResearchSource,
   type ResearchUsage,
 } from "./research.js";
 export {

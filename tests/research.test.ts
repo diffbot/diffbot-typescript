@@ -139,6 +139,12 @@ describe("research stream assembly", () => {
     expect(state.cancelled).toBe(true);
   });
 
+  it("returns the answer unmodified and no other parsed fields", async () => {
+    const result = await research(answering(STREAM).db, "q");
+    expect(result.answer).toBe(ANSWER);
+    expect(result).not.toHaveProperty("sources");
+  });
+
   it("keeps the reasoning apart from the answer", async () => {
     const result = await research(answering(STREAM).db, "q");
     expect(result.reasoning).toBe("Searching: president of Zimbabwe. Adding citations.");
@@ -166,57 +172,6 @@ describe("research stream assembly", () => {
     expect(result.usage).toEqual(usage);
     expect(result.raw).toEqual(events);
     expect((await research(answering(STREAM).db, "q")).usage).toBeUndefined();
-  });
-});
-
-describe("research sources", () => {
-  const sourcesOf = async (answer: string) => {
-    const result = await research(answering(data(chunk({ content: answer }, "stop"))).db, "q");
-    expect(result.answer).toBe(answer);
-    return result.sources;
-  };
-
-  it("parses the Sources list", async () => {
-    expect(await sourcesOf(ANSWER)).toEqual([
-      {
-        index: 1,
-        title: "President of Zimbabwe",
-        url: "https://en.wikipedia.org/wiki/President_of_Zimbabwe",
-        domain: "en.wikipedia.org",
-      },
-      {
-        index: 2,
-        title: "Zimbabwe [profile]",
-        url: "https://example.com/Zimbabwe_(country)?a=1",
-        domain: "example.com",
-      },
-    ]);
-  });
-
-  it("takes the domain from the URL when the entry has none", async () => {
-    expect(await sourcesOf("**Sources**\n\n1. [A](https://a.example.org/x?y=1)")).toEqual([
-      { index: 1, title: "A", url: "https://a.example.org/x?y=1", domain: "a.example.org" },
-    ]);
-  });
-
-  it("takes the first link of an entry whose note has another", async () => {
-    const entry = "1. **[A](https://a.example/x)** · a.example - see also [B](https://b.example)";
-    expect(await sourcesOf(`**Sources**\n\n${entry}`)).toEqual([
-      { index: 1, title: "A", url: "https://a.example/x", domain: "a.example" },
-    ]);
-  });
-
-  it("uses the last list", async () => {
-    const answer = "**Sources**\n\n1. [Old](https://old.example)\n\n**Sources**\n\n1. [New](https://new.example)";
-    expect((await sourcesOf(answer)).map((source) => source.title)).toEqual(["New"]);
-  });
-
-  it.each([
-    "No sources here.",
-    "1. [A](https://a.example)",
-    "**Sources**\n\n- [A](https://a.example)\n1. A, https://a.example\n2. [B](javascript:alert(1))",
-  ])("is empty for %j", async (answer) => {
-    expect(await sourcesOf(answer)).toEqual([]);
   });
 });
 
