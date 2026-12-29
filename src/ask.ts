@@ -168,7 +168,7 @@ function checkToolCallLeak<T>(parsed: T): T {
 }
 
 /** True for an event that reports a failure, in any of the shapes a chat completion stream uses. */
-function isErrorEvent(eventName: string, data: unknown): boolean {
+export function isErrorEvent(eventName: string, data: unknown): boolean {
   if (eventName === "error") return true;
   if (!isJsonObject(data)) return false;
   const hasError = data.error !== undefined && data.error !== null && data.error !== false;

@@ -14,8 +14,8 @@ export type QueryParams = Record<string, QueryParamValue | readonly QueryParamVa
  * Retry policy for transient failures (429, 5xx, connection errors). `maxAttempts`
  * counts the initial try, so `3` means up to 2 retries. Disable per client with
  * `retry: false` on `DiffbotClientOptions`; disable per call with `retryable: false`
- * on a request. Requests that change something at Diffbot (crawl create and delete) are
- * always sent at most once, whatever this policy says.
+ * on a request. Requests that change something at Diffbot (crawl create and delete) and
+ * `research` are always sent at most once, whatever this policy says.
  *
  * `maxDelayMs` caps the exponential backoff and is also the ceiling for a server's
  * `Retry-After`: if a 429/5xx asks for a longer wait (seconds or HTTP-date form), the
@@ -118,8 +118,9 @@ export interface CallOptions {
 }
 
 /**
- * For requests that change something at Diffbot. They must be sent at most once, so they are
- * neither retried nor re-sent to a redirect target; a redirect is raised as `APIError`.
+ * For requests that change something at Diffbot or are too costly to repeat. They must be sent
+ * at most once, so they are neither retried nor re-sent to a redirect target; a redirect is
+ * raised as `APIError`.
  */
 export const SEND_ONCE = { retryable: false, redirect: "manual" } as const satisfies HttpRequestOptions;
 

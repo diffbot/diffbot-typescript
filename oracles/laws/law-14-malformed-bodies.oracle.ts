@@ -29,6 +29,7 @@ const kindOf: Record<CallName, (value: unknown) => boolean> = {
   entities: isObject,
   nlp: isObject,
   ask: (value) => Array.isArray(value) && value.every((chunk) => typeof chunk === "string"),
+  research: (value) => isObject(value) && typeof (value as { answer?: unknown }).answer === "string",
   crawlCreate: (value) => Array.isArray(value) && value.length === 1,
   crawlDelete: (value) => value === undefined,
   crawlGet: (value) => value === undefined || isObject(value),
@@ -109,7 +110,7 @@ oracleProperty<{ call: CallName; change: Change }, string[]>({
     limits:
       "Checks the kind of the value only: mistyped fields deeper in a returned payload are passed through. Does not say which malformed bodies fail, except as LAW-15 does.",
   },
-  owns: ["../src/response.ts", "../src/crawl.ts", "../src/ask.ts", "../src/extract.ts#parseResponse"],
+  owns: ["../src/response.ts", "../src/crawl.ts", "../src/ask.ts", "../src/research.ts", "../src/extract.ts#parseResponse"],
   histories: {
     arbitrary: fc.record({ call: fc.constantFrom(...callNames), change }),
     runs: 1_000,

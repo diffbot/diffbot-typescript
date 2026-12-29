@@ -20,7 +20,7 @@ export interface DiffbotClientOptions {
   apiBase?: string;
   /** Base for `kg.diffbot.com` endpoints (DQL, DQL reports, Enhance, ontology). */
   kgBase?: string;
-  /** Base for `llm.diffbot.com` endpoints (Ask, Web Search). */
+  /** Base for `llm.diffbot.com` endpoints (Ask, Research, Web Search). */
   llmBase?: string;
   /** Base for `nl.diffbot.com` (Natural Language). */
   nlpBase?: string;
@@ -63,6 +63,8 @@ export class DiffbotClient {
   readonly nlpBase: string;
   readonly analyzeUrl: string;
   readonly llmUrl: string;
+  /** Search Agent endpoint, used by `research`. Follows `llmBase`. */
+  readonly searchAgentUrl: string;
   readonly crawlerUrl: string;
   readonly webSearchUrl: string;
   readonly nlpUrl: string;
@@ -88,6 +90,7 @@ export class DiffbotClient {
     this.analyzeUrl = options.analyzeUrl ?? `${this.apiBase}/v3`;
     this.crawlerUrl = options.crawlerUrl ?? `${this.apiBase}/v3/crawl`;
     this.llmUrl = options.llmUrl ?? `${this.llmBase}/rag/v1/chat/completions`;
+    this.searchAgentUrl = `${this.llmBase}/v1/chat/completions`;
     this.webSearchUrl = options.webSearchUrl ?? `${this.llmBase}/api/v1/web_search`;
     this.nlpUrl = options.nlpUrl ?? `${this.nlpBase}/v1/`;
     this.dqlUrl = options.dqlUrl ?? `${this.kgBase}/kg/v3/dql`;
