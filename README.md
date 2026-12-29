@@ -1,5 +1,9 @@
 # Diffbot TypeScript Library
 
+[![Tests](https://github.com/diffbot/diffbot-typescript/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/diffbot/diffbot-typescript/actions/workflows/tests.yml) [![Runtime compatibility](https://github.com/diffbot/diffbot-typescript/actions/workflows/runtime-compat.yml/badge.svg?branch=main)](https://github.com/diffbot/diffbot-typescript/actions/workflows/runtime-compat.yml) [![Live tests](https://github.com/diffbot/diffbot-typescript/actions/workflows/live-tests.yml/badge.svg?branch=main)](https://github.com/diffbot/diffbot-typescript/actions/workflows/live-tests.yml) [![npm](https://img.shields.io/npm/v/@diffbot/typescript?style=flat-square&label=npm)](https://www.npmjs.com/package/@diffbot/typescript) [![License: MIT](https://img.shields.io/github/license/diffbot/diffbot-typescript?style=flat-square)](LICENSE)
+
+[![Node.js 22, 24, 26](https://img.shields.io/badge/Node.js-22%2C%2024%2C%2026-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://github.com/diffbot/diffbot-typescript/actions/workflows/tests.yml) [![Bun latest](https://img.shields.io/badge/Bun-latest-000000?style=flat-square&logo=bun&logoColor=white)](https://github.com/diffbot/diffbot-typescript/actions/workflows/runtime-compat.yml) [![Deno v2](https://img.shields.io/badge/Deno-v2.x-000000?style=flat-square&logo=deno&logoColor=white)](https://github.com/diffbot/diffbot-typescript/actions/workflows/runtime-compat.yml) [![Cloudflare Workers (workerd)](https://img.shields.io/badge/Cloudflare%20Workers-workerd-F38020?style=flat-square&logo=cloudflare&logoColor=white)](https://github.com/diffbot/diffbot-typescript/actions/workflows/runtime-compat.yml)
+
 TypeScript client library for [Diffbot](https://www.diffbot.com) APIs. This is a port of the [diffbot-python](https://github.com/diffbot/diffbot-python) public library API.
 
 ## Installation
