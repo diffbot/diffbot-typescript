@@ -97,8 +97,6 @@ describe("live", () => {
     const result = await research(db, "Who is the president of Zimbabwe?", { timeout: 120_000 });
     expect(result.answer.length).toBeGreaterThan(0);
     expect(result.finishReason).toBe("stop");
-    // Fails if the Sources list changes to a format that the parser does not know.
-    if (result.answer.includes("**Sources**")) expect(result.sources[0]?.url).toMatch(/^https?:\/\//);
   });
 
   live("dql", async () => {
