@@ -12,7 +12,7 @@ import { ask, crawl, DiffbotClient, dql, dqlParallel } from "@diffbot/typescript
 import { differs, oracleProperty, pass, useOracleClock, withinTurns } from "@tanstack/oracles";
 import fc from "fast-check";
 import { vi } from "vitest";
-import { callNames, calls, changes, outcomeOf, validAnswer, type CallName } from "../support/calls.js";
+import { callNames, calls, outcomeOf, sentOnce, validAnswer, type CallName } from "../support/calls.js";
 import { advanceUntil, settle } from "../support/clock.js";
 import { delta, json, recordingFetch, type Answer } from "../support/transport.js";
 
@@ -59,9 +59,9 @@ interface Silent {
   maxAttempts: number;
 }
 
-/** The documented floors: extract waits its server-side timeout and 10 s, ask at least 120 s. */
-const effectiveTimeout = (call: CallName, timeout: number) =>
-  call === "extract" ? Math.max(timeout, 40_000) : call === "ask" ? Math.max(timeout, 120_000) : timeout;
+/** The documented floors: extract waits its server-side timeout and 10 s, ask at least 120 s, research 600 s. */
+const timeoutFloors: Partial<Record<CallName, number>> = { extract: 40_000, ask: 120_000, research: 600_000 };
+const effectiveTimeout = (call: CallName, timeout: number) => Math.max(timeout, timeoutFloors[call] ?? 0);
 
 oracleProperty<Silent, { least: number; most: number; error: string }>({
   id: "law-13-silent-server",
@@ -70,7 +70,7 @@ oracleProperty<Silent, { least: number; most: number; error: string }>({
       "For every call and every point at which the server goes silent, the call rejects within the allowed attempts times its timeout plus the retry waits, with an error named TimeoutError, or, if the caller aborts its signal, at once with the signal's reason. After that it sends no request, leaves no timer and holds no connection.",
     authority: AUTHORITY,
     limits:
-      "The timeout is the documented one, longer than the client's for extract and ask. Does not cover a server that keeps sending slowly, whether Diffbot stops working on the request, or the overall time of a watched crawl.",
+      "The timeout is the documented one, longer than the client's for extract, ask and research. Does not cover a server that keeps sending slowly, whether Diffbot stops working on the request, or the overall time of a watched crawl.",
   },
   owns: ["../src/exchange.ts", "../src/http.ts", "../src/response.ts"],
   histories: {
@@ -98,8 +98,8 @@ oracleProperty<Silent, { least: number; most: number; error: string }>({
   },
   model({ call, stall, end, abortAt, timeout, maxAttempts }) {
     if (end === "signal") return { least: abortAt, most: abortAt, error: REASON };
-    // Only a request that got no answer is retried; a change never is.
-    const attempts = stall === "before headers" && !changes.includes(call) ? maxAttempts : 1;
+    // Only a request that got no answer is retried; a change and research never are.
+    const attempts = stall === "before headers" && !sentOnce.includes(call) ? maxAttempts : 1;
     const least = attempts * effectiveTimeout(call, timeout);
     return { least, most: least + (attempts - 1) * 5_000, error: "TimeoutError" };
   },

@@ -13,6 +13,7 @@ import {
   entities,
   extract,
   nlp,
+  research,
   webSearch,
   type DiffbotClient,
 } from "@diffbot/typescript";
@@ -49,6 +50,7 @@ export const calls = {
     nlp(client, "text", { ...options, fields: ["summary"] }),
   ask: (client: DiffbotClient, options: CallOptions = {}): Promise<unknown> =>
     drain(ask(client, [{ role: "user", content: "hi" }], options)),
+  research: (client: DiffbotClient, options: CallOptions = {}): Promise<unknown> => research(client, "hi", options),
   crawlCreate: (client: DiffbotClient, options: CallOptions = {}): Promise<unknown> =>
     drain(crawl(client, "https://example.com", { ...options, jobName: "job" })),
   crawlDelete: (client: DiffbotClient, options: CallOptions = {}): Promise<unknown> =>
@@ -62,9 +64,10 @@ export const calls = {
 export type CallName = keyof typeof calls;
 export const callNames = Object.keys(calls) as CallName[];
 
-/** The calls that change something at Diffbot. The rest are reads. */
-export const changes: readonly CallName[] = ["crawlCreate", "crawlDelete"];
-export const reads = callNames.filter((name) => !changes.includes(name));
+/** The calls that are never retried: those that change something at Diffbot, and research, which is too long to repeat. */
+export const sentOnce: readonly CallName[] = ["crawlCreate", "crawlDelete", "research"];
+/** The reads that follow the retry policy. */
+export const reads = callNames.filter((name) => !sentOnce.includes(name));
 
 /** A valid, successful answer for each call. */
 export const validAnswer: Record<CallName, () => Response> = {
@@ -79,6 +82,22 @@ export const validAnswer: Record<CallName, () => Response> = {
   entities: () => json([{ entities: [], sentiment: 0 }]),
   nlp: () => json([{ summary: "s" }]),
   ask: () => new Response(delta("hello")),
+  // One event: LAW-14 changes everything from the first bracket to the last as one JSON value.
+  research: () =>
+    new Response(
+      `data: ${JSON.stringify({
+        choices: [
+          {
+            delta: {
+              reasoning_content: "Searching",
+              content: "hello [1]\n\n**Sources**\n\n1. **[Title](https://example.com/a)** · example.com",
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { total_tokens: 1 },
+      })}\n\n`,
+    ),
   crawlCreate: () => json({ response: "ok", jobs: [{ name: "job" }] }),
   crawlDelete: () => json({ response: "Successfully deleted job." }),
   crawlGet: () => json({ jobs: [{ name: "job", jobStatus: { status: 9, message: "done" } }] }),

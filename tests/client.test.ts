@@ -17,6 +17,7 @@ describe("DiffbotClient per-host bases", () => {
     expect(db.analyzeUrl).toBe("https://api.diffbot.com/v3");
     expect(db.crawlerUrl).toBe("https://api.diffbot.com/v3/crawl");
     expect(db.llmUrl).toBe("https://llm.diffbot.com/rag/v1/chat/completions");
+    expect(db.searchAgentUrl).toBe("https://llm.diffbot.com/v1/chat/completions");
     expect(db.webSearchUrl).toBe("https://llm.diffbot.com/api/v1/web_search");
     expect(db.nlpUrl).toBe("https://nl.diffbot.com/v1/");
     expect(db.dqlUrl).toBe("https://kg.diffbot.com/kg/v3/dql");
@@ -38,6 +39,7 @@ describe("DiffbotClient per-host bases", () => {
   it("derives every llm.diffbot.com endpoint from a single llmBase override", () => {
     const db = new DiffbotClient({ token: "t", llmBase: "https://llm.staging.example.com" });
     expect(db.llmUrl).toBe("https://llm.staging.example.com/rag/v1/chat/completions");
+    expect(db.searchAgentUrl).toBe("https://llm.staging.example.com/v1/chat/completions");
     expect(db.webSearchUrl).toBe("https://llm.staging.example.com/api/v1/web_search");
   });
 

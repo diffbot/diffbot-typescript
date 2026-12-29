@@ -20,6 +20,7 @@ import {
   extract,
   jsonSchemaFormat,
   nlp,
+  research,
   verifyToken,
   webSearch,
 } from "../src/index.js";
@@ -88,6 +89,16 @@ describe("live", () => {
     }
     expect(chunks.join("").length).toBeGreaterThan(0);
     await db.close();
+  });
+
+  // A light question only: broad ones take minutes. Assert on shape, never on web content.
+  live("research", async () => {
+    await using db = new DiffbotClient({ token });
+    const result = await research(db, "Who is the president of Zimbabwe?", { timeout: 120_000 });
+    expect(result.answer.length).toBeGreaterThan(0);
+    expect(result.finishReason).toBe("stop");
+    // Fails if the Sources list changes to a format that the parser does not know.
+    if (result.answer.includes("**Sources**")) expect(result.sources[0]?.url).toMatch(/^https?:\/\//);
   });
 
   live("dql", async () => {

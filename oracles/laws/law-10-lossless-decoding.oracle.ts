@@ -5,13 +5,13 @@
  *
  *     ask() over 'data: {… "content":"data: a b" …}'   // → "data: a b"
  */
-import { crawlDownload, DiffbotClient, dql, extract, ask } from "@diffbot/typescript";
+import { crawlDownload, DiffbotClient, dql, extract, ask, research } from "@diffbot/typescript";
 import { differs, oracleProperty, pass } from "@tanstack/oracles";
 import fc from "fast-check";
 import { drain } from "../support/calls.js";
 import { chunked, delta, recordingFetch, split } from "../support/transport.js";
 
-const formats = ["json", "extract", "jsonl", "records", "csv", "xlsx", "ask"] as const;
+const formats = ["json", "extract", "jsonl", "records", "csv", "xlsx", "ask", "research"] as const;
 type Format = (typeof formats)[number];
 
 const tricky = ["data: ", "\ndata: {}\n", "\u2028", "\u0085", "\r\n", "😀é", '"}\\', "event: error", "[DONE]", "\0"];
@@ -30,6 +30,10 @@ const rowsOf = ({ parts, nested }: History) =>
   parts.map((part, i) => ({ id: i, [part]: part, nested: JSON.parse(nested) as unknown }));
 
 const encoder = new TextEncoder();
+
+/** One event of a `research` stream. */
+const event = (delta: object, finishReason: string | null = null): string =>
+  `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finishReason }] })}\n\n`;
 
 /** The response body for a history, encoded by hand from the wire format. */
 function encode(history: History): Uint8Array {
@@ -50,6 +54,10 @@ function encode(history: History): Uint8Array {
       return Uint8Array.from([0x50, 0x4b, ...encoder.encode(parts.join("")), 0xff, 0x80, 0x00]);
     case "ask":
       return encoder.encode(`${parts.map(delta).join("")}data: [DONE]\n\n`);
+    case "research": {
+      const events = parts.map((part) => event({ reasoning_content: part, content: null }) + event({ content: part }));
+      return encoder.encode(events.join("") + event({}, "stop"));
+    }
   }
 }
 
@@ -57,13 +65,13 @@ oracleProperty<History, unknown>({
   id: "law-10-lossless-decoding",
   law: {
     statement:
-      "For every well-formed successful response and every way to split its bytes into chunks, the SDK returns the values that were encoded, in the same order, with nothing dropped, repeated or rewritten. The chunks of ask, joined, equal the text deltas, joined.",
+      "For every well-formed successful response and every way to split its bytes into chunks, the SDK returns the values that were encoded, in the same order, with nothing dropped, repeated or rewritten. The chunks of ask, joined, equal the text deltas, joined, and so do the answer and the reasoning of research, each from its own deltas.",
     authority:
       "LAW-10, diffbot/diffbot-dev-docs docs/conventions/sdk-integration-laws.md#law-10; Andrew Wessels (@shixish), 2026-12-24",
     limits:
       "Does not generate integers beyond 2^53, duplicate keys, unpaired surrogates, a leading byte order mark, or an answer with no text, which is a failure (LAW-15).",
   },
-  owns: ["../src/response.ts#readLines", "../src/response.ts#ndjsonRecords", "../src/ask.ts#answerChunks", "../src/ask.ts#textDelta"],
+  owns: ["../src/response.ts#readLines", "../src/response.ts#ndjsonRecords", "../src/ask.ts#answerChunks", "../src/ask.ts#textDelta", "../src/research.ts#readResult"],
   histories: {
     arbitrary: fc.record({
       format: fc.constantFrom(...formats),
@@ -84,7 +92,8 @@ oracleProperty<History, unknown>({
     ],
   },
   // An answer needs some text.
-  resolve: (h) => (h.format === "ask" && h.parts.join("") === "" ? { ...h, parts: [...h.parts, "x"] } : h),
+  resolve: (h) =>
+    (h.format === "ask" || h.format === "research") && h.parts.join("") === "" ? { ...h, parts: [...h.parts, "x"] } : h,
   model(history) {
     // Through JSON once, as any parser would see it: this turns -0 into 0.
     const rows = JSON.parse(JSON.stringify(rowsOf(history))) as unknown;
@@ -102,6 +111,8 @@ oracleProperty<History, unknown>({
         return [...encode(history)];
       case "ask":
         return history.parts.join("");
+      case "research":
+        return { answer: history.parts.join(""), reasoning: history.parts.join("") };
     }
   },
   reached: ({ format }) => [format],
@@ -124,6 +135,10 @@ oracleProperty<History, unknown>({
         return observe("value", [...(await dql(client, "q", { format: "xlsx" }))]);
       case "ask":
         return observe("value", (await drain(ask(client, [{ role: "user", content: "q" }]))).join(""));
+      case "research": {
+        const { answer, reasoning } = await research(client, "q");
+        return observe("value", { answer, reasoning });
+      }
     }
   },
   check: (_plan, trace, expected) => differs("value", "lossless", trace[0]?.value, expected) ?? pass,
